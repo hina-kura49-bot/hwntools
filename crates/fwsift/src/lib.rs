@@ -8,5 +8,7 @@
 pub mod checks;
 pub mod finding;
 pub mod image;
+pub mod osv;
 pub mod rules;
+pub mod scanner;
 pub mod util;
