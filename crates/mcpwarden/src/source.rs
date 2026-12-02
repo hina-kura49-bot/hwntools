@@ -32,7 +32,52 @@ const SKIP_DIRS: &[&str] = &[
     "site-packages",
     ".mypy_cache",
     ".pytest_cache",
+    "tests",
+    "test",
+    "__tests__",
+    "e2e",
 ];
+
+/// Test files are skipped during directory walks; they routinely spawn
+/// processes and fetch URLs on purpose.
+fn is_test_file(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    name.contains(".test.")
+        || name.contains(".spec.")
+        || (name.starts_with("test_") && name.ends_with(".py"))
+        || name.ends_with("_test.py")
+        || name == "conftest.py"
+}
+
+/// Browser-side component files, where outbound requests are not SSRF.
+fn is_frontend_file(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|e| e.to_str()),
+        Some("tsx" | "jsx")
+    )
+}
+
+/// True if a URL argument has a fixed scheme and host (`https://api.x/${id}`,
+/// `` `${BASE_URL}/path` ``), so the request cannot be pointed at another host.
+fn has_fixed_origin(arg: &str) -> bool {
+    let a = arg.trim().trim_start_matches(['`', '\'', '"', 'f']);
+    if a.starts_with("http://") || a.starts_with("https://") {
+        return true;
+    }
+    let base = a
+        .strip_prefix("${")
+        .and_then(|r| r.split_once('}'))
+        .map(|(name, rest)| (name, rest.starts_with('/')));
+    match base {
+        Some((name, true)) => {
+            !INPUT_ARG.is_match(name) || name.to_ascii_lowercase().contains("base")
+        }
+        _ => false,
+    }
+}
 
 fn lang_of(path: &Path) -> Option<Lang> {
     let name = path.file_name()?.to_str()?;
@@ -49,12 +94,14 @@ fn lang_of(path: &Path) -> Option<Lang> {
 /// Identifiers that commonly carry tool or request input.
 const INPUT_HINT: &str = r"(?:\b(?:args|arguments|params|input|inputs|request|req|body|query|payload|data|tool_input|kwargs|url|uri|path|filename|file_path|filepath|target|cmd|command)\b)";
 
+static INPUT_ARG: LazyLock<Regex> = LazyLock::new(|| re(INPUT_HINT));
+
 fn re(s: &str) -> Regex {
     Regex::new(s).expect("valid source regex")
 }
 
 static JS_EXEC: LazyLock<Regex> =
-    LazyLock::new(|| re(r"\b(?:exec|execSync|execAsync|execPromise|execP)\s*\(\s*([^)]*)"));
+    LazyLock::new(|| re(r"\b(?:exec|execSync|execAsync|execPromise|execP)\s*\(\s*([^,)]*)"));
 static JS_SHELL_TRUE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"\b(?:spawn|spawnSync|execFile|execFileSync|execa)\s*\([\s\S]{0,300}?shell\s*:\s*true")
 });
@@ -65,11 +112,11 @@ static PY_SHELL_TRUE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static PY_GETOUTPUT: LazyLock<Regex> = LazyLock::new(|| {
     re(
-        r"\b(?:subprocess\.getoutput|subprocess\.getstatusoutput|create_subprocess_shell)\s*\(\s*([^)]*)",
+        r"\b(?:subprocess\.getoutput|subprocess\.getstatusoutput|create_subprocess_shell)\s*\(\s*([^,)]*)",
     )
 });
 static PY_OS_SYSTEM: LazyLock<Regex> =
-    LazyLock::new(|| re(r"\bos\.(?:system|popen)\s*\(\s*([^)]*)"));
+    LazyLock::new(|| re(r"\bos\.(?:system|popen)\s*\(\s*([^,)]*)"));
 
 static JS_PATH: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
@@ -125,10 +172,11 @@ static PINNED_CONNECT: LazyLock<Regex> = LazyLock::new(|| {
 
 static JS_EVAL: LazyLock<Regex> = LazyLock::new(|| {
     re(
-        r"(?:^|[^.\w])eval\s*\(\s*([^)]*)|\bnew\s+Function\s*\(|\bvm\.runIn(?:New|This)?Context\s*\(|\bvm\.Script\s*\(",
+        r"(?:^|[^.\w$])eval\s*\(\s*([^,)]*)|\bnew\s+Function\s*\(|\bvm\.runIn(?:New|This)?Context\s*\(|\bvm\.Script\s*\(",
     )
 });
-static PY_EVAL: LazyLock<Regex> = LazyLock::new(|| re(r"(?:^|[^.\w])(?:eval|exec)\s*\(\s*([^)]*)"));
+static PY_EVAL: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?:^|[^.\w])(?:eval|exec)\s*\(\s*([^,)]*)"));
 
 /// True if a captured call argument is a plain string literal (no interpolation).
 fn is_literal(arg: &str) -> bool {
@@ -169,20 +217,41 @@ fn is_comment(line: &str, lang: Lang) -> bool {
     }
 }
 
-fn line_of(text: &str, offset: usize) -> usize {
-    text[..offset].bytes().filter(|b| *b == b'\n').count() + 1
-}
-
 struct FileCtx<'a> {
     path: &'a Path,
     text: &'a str,
     lang: Lang,
+    /// Lines of `text`, for O(1) lookup by line number.
+    lines: Vec<&'a str>,
+    /// Byte offset at which each line starts.
+    starts: Vec<usize>,
     out: Vec<Finding>,
 }
 
-impl FileCtx<'_> {
+impl<'a> FileCtx<'a> {
+    fn new(path: &'a Path, text: &'a str, lang: Lang) -> Self {
+        let mut starts = vec![0];
+        starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+        FileCtx {
+            path,
+            text,
+            lang,
+            lines: text.lines().collect(),
+            starts,
+            out: Vec::new(),
+        }
+    }
+
+    /// 1-based line number of a byte offset.
+    fn line(&self, offset: usize) -> usize {
+        match self.starts.binary_search(&offset) {
+            Ok(i) => i + 1,
+            Err(i) => i,
+        }
+    }
+
     fn push(&mut self, rule: &'static str, severity: Severity, line: usize, msg: String) {
-        let snippet = self.text.lines().nth(line - 1).unwrap_or_default().trim();
+        let snippet = self.lines.get(line - 1).copied().unwrap_or_default().trim();
         self.out.push(
             Finding::new(rule, severity, msg, Location::file(self.path))
                 .with_evidence(excerpt(snippet, 120))
@@ -191,9 +260,8 @@ impl FileCtx<'_> {
     }
 
     fn is_comment_at(&self, line: usize) -> bool {
-        self.text
-            .lines()
-            .nth(line - 1)
+        self.lines
+            .get(line - 1)
             .is_some_and(|l| is_comment(l, self.lang) || l.len() > 1000)
     }
 }
@@ -203,12 +271,7 @@ pub fn scan_file(path: &Path, text: &str) -> Vec<Finding> {
     let Some(lang) = lang_of(path) else {
         return Vec::new();
     };
-    let mut ctx = FileCtx {
-        path,
-        text,
-        lang,
-        out: Vec::new(),
-    };
+    let mut ctx = FileCtx::new(path, text, lang);
     command_injection(&mut ctx);
     path_traversal(&mut ctx);
     ssrf(&mut ctx);
@@ -221,7 +284,7 @@ fn command_injection(ctx: &mut FileCtx<'_>) {
     let text = ctx.text;
     let mut hits: Vec<(usize, String)> = Vec::new();
     let mut add = |ctx: &FileCtx<'_>, off: usize, msg: &str| {
-        let line = line_of(text, off);
+        let line = ctx.line(off);
         if !ctx.is_comment_at(line) && !hits.iter().any(|(l, _)| *l == line) {
             hits.push((line, msg.to_string()));
         }
@@ -283,7 +346,7 @@ fn path_traversal(ctx: &mut FileCtx<'_>) {
     }
     let lines: Vec<usize> = re
         .find_iter(ctx.text)
-        .map(|m| line_of(ctx.text, m.start()))
+        .map(|m| ctx.line(m.start()))
         .filter(|l| !ctx.is_comment_at(*l))
         .collect();
     let mut last = 0;
@@ -317,13 +380,13 @@ fn ssrf(ctx: &mut FileCtx<'_>) {
                 .next()
                 .map(|m| m.as_str())
                 .unwrap_or_default();
-            !is_literal(arg)
+            !is_literal(arg) && INPUT_ARG.is_match(arg) && !has_fixed_origin(arg)
         })
-        .map(|cap| line_of(text, cap.get(0).expect("match").start()))
+        .map(|cap| ctx.line(cap.get(0).expect("match").start()))
         .filter(|l| !ctx.is_comment_at(*l))
         .collect();
     let has_http_client = match ctx.lang {
-        Lang::Js => true,
+        Lang::Js => !is_frontend_file(ctx.path),
         Lang::Py => ["requests", "httpx", "urllib", "aiohttp"]
             .iter()
             .any(|m| text.contains(m)),
@@ -332,7 +395,7 @@ fn ssrf(ctx: &mut FileCtx<'_>) {
         return;
     }
     if let Some(guard) = SSRF_GUARD.find(text) {
-        let guard_line = line_of(text, guard.start());
+        let guard_line = ctx.line(guard.start());
         if PINNED_CONNECT.is_match(text) {
             return;
         }
@@ -382,7 +445,7 @@ fn code_eval(ctx: &mut FileCtx<'_>) {
         {
             continue;
         }
-        let line = line_of(text, cap.get(0).expect("match").start());
+        let line = ctx.line(cap.get(0).expect("match").start());
         if !ctx.is_comment_at(line) && !lines.contains(&line) {
             lines.push(line);
         }
@@ -423,7 +486,9 @@ pub fn scan_path(root: &Path) -> std::io::Result<(Vec<Finding>, usize)> {
         });
     let mut paths: Vec<PathBuf> = walker
         .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_file() && lang_of(e.path()).is_some())
+        .filter(|e| {
+            e.file_type().is_file() && lang_of(e.path()).is_some() && !is_test_file(e.path())
+        })
         .map(|e| e.into_path())
         .collect();
     paths.sort();
@@ -451,12 +516,34 @@ mod tests {
     }
 
     #[test]
+    fn fixed_origin_urls() {
+        assert!(has_fixed_origin("`https://api.example.com/${args.id}`"));
+        assert!(has_fixed_origin("`${apiUrl}/auth/login`"));
+        assert!(!has_fixed_origin("`${args.url}/x`"));
+        assert!(!has_fixed_origin("args.url"));
+    }
+
+    #[test]
+    fn test_files_are_recognised() {
+        assert!(is_test_file(Path::new("a/foo.spec.ts")));
+        assert!(is_test_file(Path::new("test_server.py")));
+        assert!(!is_test_file(Path::new("server.ts")));
+    }
+
+    #[test]
     fn regex_exec_is_not_command_execution() {
         let f = scan_file(
             Path::new("a.ts"),
             "const m = /x/.exec(input);\nconst n = re.exec(s);\n",
         );
         assert!(f.iter().all(|f| f.rule_id != "MCP101"), "{f:?}");
+    }
+
+    #[test]
+    fn literal_first_argument_with_options_is_not_flagged() {
+        let src = "execSync('npx sequelize-cli db:migrate', { stdio: 'inherit' });\nawait page.$$eval(sel, fn);\n";
+        let f = scan_file(Path::new("a.js"), src);
+        assert!(f.is_empty(), "{f:?}");
     }
 
     #[test]

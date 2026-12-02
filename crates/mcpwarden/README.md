@@ -215,7 +215,11 @@ jobs:
 - Package pinning checks the launch command only; it does not look at
   lockfiles, transitive dependencies or registry metadata.
 - Source heuristics are per file and per line; multi-file data flow, framework
-  wrappers and custom helpers are not followed.
+  wrappers and custom helpers are not followed. Directory scans skip
+  `node_modules`, build output, virtualenvs and test code (`tests/`, `test/`,
+  `__tests__/`, `*.test.*`, `*.spec.*`, `test_*.py`), and MCP103 ignores
+  `.tsx`/`.jsx` files because browser-side requests are not SSRF. Pass a test
+  file directly to scan it anyway.
 - No suppression comments yet; use `--ignore` and `--min-severity`.
 
 ## Development
