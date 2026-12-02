@@ -7,5 +7,6 @@
 
 pub mod checks;
 pub mod finding;
+pub mod image;
 pub mod rules;
 pub mod util;
