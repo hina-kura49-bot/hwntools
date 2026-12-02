@@ -1,8 +1,10 @@
 //! Individual checks. Each check inspects one file at a time through [`FileCtx`].
 
+pub mod ai_models;
 pub mod components;
 pub mod credentials;
 pub mod elf;
+pub mod perms;
 pub mod secrets;
 pub mod services;
 pub mod update;
