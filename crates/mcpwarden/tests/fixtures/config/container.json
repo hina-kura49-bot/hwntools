@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "privileged": { "command": "docker", "args": ["run", "-i", "--rm", "--privileged", "mcp/a:1.0.0"] },
+    "docker-sock": { "command": "docker", "args": ["run", "-i", "--rm", "-v", "/var/run/docker.sock:/var/run/docker.sock", "mcp/b:1.0.0"] },
+    "host-net": { "command": "docker", "args": ["run", "-i", "--rm", "--network=host", "--pid", "host", "mcp/c:1.0.0"] },
+    "cap-admin": { "command": "podman", "args": ["run", "-i", "--rm", "--cap-add", "SYS_ADMIN", "mcp/d:1.0.0"] },
+    "server-arg-after-image": { "command": "docker", "args": ["run", "-i", "--rm", "mcp/e:1.0.0", "--privileged"] },
+    "plain": { "command": "docker", "args": ["run", "-i", "--rm", "mcp/f:1.0.0"] }
+  }
+}

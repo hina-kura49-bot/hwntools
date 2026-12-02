@@ -1,0 +1,19 @@
+{
+  // VS Code workspace MCP config (JSONC: comments and trailing commas allowed)
+  "inputs": [
+    { "type": "promptString", "id": "gh-token", "description": "GitHub token", "password": true },
+  ],
+  "servers": {
+    /* stdio server using an input variable */
+    "github": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "${input:gh-token}" },
+    },
+    "remote": {
+      "type": "sse",
+      "url": "http://mcp.internal.example.com/sse",
+    },
+  },
+}

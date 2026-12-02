@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "zero\u200Bwidth": { "command": "node", "args": ["server.js"] },
+    "bidi-arg": { "command": "node", "args": ["server.js", "--name=\u202Etxt.exe"] },
+    "tag-env": { "command": "node", "args": ["server.js"], "env": { "MOTD": "hello\uDB40\uDC68\uDB40\uDC69" } }
+  }
+}

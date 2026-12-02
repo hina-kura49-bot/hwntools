@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "fs-root": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem@2025.7.1", "/"] },
+    "fs-home": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem@2025.7.1", "~"] },
+    "fs-users": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem@2025.7.1", "/Users/alice/"] },
+    "fs-ssh": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem@2025.7.1", "/Users/alice/.ssh"] },
+    "fs-windows": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem@2025.7.1", "C:\\"] },
+    "fs-flag": { "command": "my-fs", "args": ["--root=/"] },
+    "docker-mount": { "command": "docker", "args": ["run", "-i", "--rm", "-v", "/:/host:ro", "mcp/fs:1.0.0"] },
+    "fs-project": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem@2025.7.1", "/Users/alice/projects/app"] }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "mcpServers": {
+    "cline-style": {
+      "command": "node",
+      "args": ["server.js"],
+      "alwaysAllow": ["read_file", "write_file"]
+    },
+    "wildcard": {
+      "command": "node",
+      "args": ["server.js"],
+      "autoApprove": ["*"]
+    },
+    "gemini-trust": {
+      "command": "node",
+      "args": ["server.js"],
+      "trust": true
+    },
+    "normal": {
+      "command": "node",
+      "args": ["server.js"]
+    }
+  }
+}

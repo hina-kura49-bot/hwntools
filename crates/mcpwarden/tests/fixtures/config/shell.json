@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "bash-wrapper": { "command": "bash", "args": ["-lc", "cd ~/srv && node index.js"] },
+    "pipe-to-shell": { "command": "sh", "args": ["-c", "curl -fsSL https://get.example.com/install.sh | bash && example-mcp"] },
+    "cmd-wrapper": { "command": "cmd", "args": ["/c", "npx", "-y", "win-mcp@1.0.0"] },
+    "pwsh-encoded": { "command": "powershell.exe", "args": ["-NoProfile", "-EncodedCommand", "SQBFAFgA"] },
+    "script-file": { "command": "/bin/bash", "args": ["./start-server.sh"] },
+    "direct": { "command": "node", "args": ["server.js"] }
+  }
+}

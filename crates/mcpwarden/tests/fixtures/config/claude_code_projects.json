@@ -1,0 +1,10 @@
+{
+  "numStartups": 3,
+  "projects": {
+    "/Users/alice/app": {
+      "mcpServers": {
+        "proj-server": { "type": "stdio", "command": "npx", "args": ["-y", "proj-mcp"] }
+      }
+    }
+  }
+}
