@@ -32,6 +32,9 @@ pub struct ScanOptions {
     pub ignore: Vec<String>,
     /// Drop findings below this severity.
     pub min_severity: Option<Severity>,
+    /// Treat config load failures as warnings (used for auto-discovered files,
+    /// which may legitimately contain no MCP servers).
+    pub lenient: bool,
 }
 
 /// Result of a scan.
@@ -123,7 +126,12 @@ pub fn load(opts: &ScanOptions) -> Result<ScanReport, ScanError> {
     let mut warnings = Vec::new();
     let mut configs = Vec::new();
     for path in expand_configs(&opts.configs, &mut warnings) {
-        configs.push(config::load_config(&path)?);
+        match config::load_config(&path) {
+            Ok(cfg) => configs.push(cfg),
+            Err(LoadError::NoServers(_)) if opts.lenient => {}
+            Err(e) if opts.lenient => warnings.push(format!("skipped {e}")),
+            Err(e) => return Err(e.into()),
+        }
     }
     let mut tool_files = Vec::new();
     for path in &opts.tools {
