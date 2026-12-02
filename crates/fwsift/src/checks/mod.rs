@@ -2,6 +2,7 @@
 
 pub mod credentials;
 pub mod secrets;
+pub mod services;
 
 use std::borrow::Cow;
 
