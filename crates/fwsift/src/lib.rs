@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod checks;
 pub mod finding;
 pub mod rules;
 pub mod util;
