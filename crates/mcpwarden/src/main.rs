@@ -128,8 +128,10 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             Ok(ExitCode::SUCCESS)
         }
         Command::List { paths } => {
+            let lenient = paths.is_empty();
             let opts = ScanOptions {
                 configs: discovered_or(paths),
+                lenient,
                 ..ScanOptions::default()
             };
             let rep = mcpwarden::load(&opts)?;
@@ -163,6 +165,7 @@ fn scan(args: ScanArgs) -> Result<ExitCode, Box<dyn std::error::Error>> {
         sources: args.source,
         ignore: args.ignore,
         min_severity: args.min_severity,
+        lenient: nothing_given,
     };
     let rep = mcpwarden::scan(&opts)?;
     let format = if args.json {
