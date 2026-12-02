@@ -39,7 +39,7 @@ static KNOWN_TOKENS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
 /// Names that suggest the value is a credential.
 static SECRET_NAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)(secret|token|passw(?:or)?d|passwd|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credential|auth|cookie|session)",
+        r"(?i)(secret|token|passw(?:or)?d|passwd|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credential|auth|cookie)",
     )
     .expect("valid regex")
 });
@@ -77,6 +77,10 @@ fn literal_secret(value: &str) -> bool {
         && !v.starts_with("./")
         && !v.contains("://")
         && !v.chars().all(|c| c.is_ascii_digit())
+        && !v.contains(char::is_whitespace)
+        && (v.chars().count() >= 16
+            || (v.chars().any(|c| c.is_ascii_digit())
+                && v.chars().any(|c| c.is_ascii_alphabetic())))
 }
 
 pub fn check(server: &Server, out: &mut Vec<Finding>) {
@@ -245,4 +249,20 @@ fn url_credentials(value: &str, what: &str, loc: crate::finding::Location) -> Op
         .with_evidence(redact(secret))
         .with_needle(value.to_string()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::literal_secret;
+
+    #[test]
+    fn literal_secret_requires_secret_like_values() {
+        assert!(literal_secret("s3cr3t-hunter2-value"));
+        assert!(literal_secret("abcdefghijklmnopqrstuvwxyz"));
+        assert!(!literal_secret("oauth-device"));
+        assert!(!literal_secret("${input:token}"));
+        assert!(!literal_secret("/path/to/key.json"));
+        assert!(!literal_secret("12345678"));
+        assert!(!literal_secret("two words here and more"));
+    }
 }
