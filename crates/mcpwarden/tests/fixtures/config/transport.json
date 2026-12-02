@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "plain-remote": { "url": "http://mcp.example.com/sse" },
+    "plain-remote-auth": { "type": "http", "url": "http://10.0.0.5:8080/mcp", "headers": { "Authorization": "Bearer ${input:t}" } },
+    "ws-remote": { "url": "ws://mcp.example.com/ws" },
+    "proxy": { "command": "npx", "args": ["-y", "mcp-remote@0.1.18", "http://mcp.example.com/sse", "--allow-http"] },
+    "loopback": { "url": "http://localhost:3000/mcp" },
+    "loopback-v6": { "url": "http://[::1]:3000/mcp" },
+    "tls": { "url": "https://mcp.example.com/mcp" }
+  }
+}
