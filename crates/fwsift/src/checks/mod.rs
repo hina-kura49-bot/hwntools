@@ -1,6 +1,7 @@
 //! Individual checks. Each check inspects one file at a time through [`FileCtx`].
 
 pub mod credentials;
+pub mod secrets;
 
 use std::borrow::Cow;
 
