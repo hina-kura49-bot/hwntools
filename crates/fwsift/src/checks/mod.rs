@@ -2,6 +2,7 @@
 
 pub mod components;
 pub mod credentials;
+pub mod elf;
 pub mod secrets;
 pub mod services;
 pub mod update;
