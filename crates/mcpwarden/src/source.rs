@@ -94,7 +94,7 @@ static PY_CONTAIN: LazyLock<Regex> = LazyLock::new(|| {
 
 static JS_FETCH: LazyLock<Regex> = LazyLock::new(|| {
     re(
-        r"\b(?:fetch|axios(?:\.(?:get|post|put|request|head))?|got(?:\.(?:get|post))?|request|needle|superagent\.get|https?\.(?:get|request)|undici\.request|ky(?:\.get)?)\s*\(\s*([^,)]*)",
+        r"\b(?:fetch|axios(?:\.(?:get|post|put|request|head))?|got(?:\.(?:get|post))?|superagent\.get|https?\.(?:get|request)|undici\.request|ky\.get)\s*\(\s*([^,)]*)",
     )
 });
 static PY_FETCH: LazyLock<Regex> = LazyLock::new(|| {
@@ -322,7 +322,13 @@ fn ssrf(ctx: &mut FileCtx<'_>) {
         .map(|cap| line_of(text, cap.get(0).expect("match").start()))
         .filter(|l| !ctx.is_comment_at(*l))
         .collect();
-    if fetches.is_empty() {
+    let has_http_client = match ctx.lang {
+        Lang::Js => true,
+        Lang::Py => ["requests", "httpx", "urllib", "aiohttp"]
+            .iter()
+            .any(|m| text.contains(m)),
+    };
+    if fetches.is_empty() || !has_http_client {
         return;
     }
     if let Some(guard) = SSRF_GUARD.find(text) {
