@@ -281,7 +281,7 @@ pub(crate) mod testelf {
                 data.push(0);
             }
             let dynstr_size = off(&data) - dynstr_off;
-            while data.len() % 4 != 0 {
+            while !data.len().is_multiple_of(4) {
                 data.push(0);
             }
             let dyn_off = off(&data);
@@ -309,7 +309,7 @@ pub(crate) mod testelf {
         let mut shdrs: Vec<[u32; 10]> = Vec::new();
         let mut shstrndx = 0u16;
         if !spec.symtab.is_empty() {
-            while data.len() % 4 != 0 {
+            while !data.len().is_multiple_of(4) {
                 data.push(0);
             }
             let strtab_off = off(&data);
@@ -321,7 +321,7 @@ pub(crate) mod testelf {
                 data.push(0);
             }
             let strtab_size = off(&data) - strtab_off;
-            while data.len() % 4 != 0 {
+            while !data.len().is_multiple_of(4) {
                 data.push(0);
             }
             let symtab_off = off(&data);
@@ -344,7 +344,7 @@ pub(crate) mod testelf {
             shdrs.push([9, 3, 0, 0, strtab_off, strtab_size, 0, 0, 1, 0]);
             shdrs.push([17, 3, 0, 0, shstr_off, shstr_size, 0, 0, 1, 0]);
             shstrndx = 3;
-            while data.len() % 4 != 0 {
+            while !data.len().is_multiple_of(4) {
                 data.push(0);
             }
         }
