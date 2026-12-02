@@ -1,0 +1,10 @@
+//! fwsift: offline quick-check scanner for extracted embedded/IoT firmware.
+//!
+//! The library exposes the scanner so it can be embedded in other tooling;
+//! the `fwsift` binary is a thin CLI around [`scanner::scan_rootfs`].
+
+#![forbid(unsafe_code)]
+
+pub mod finding;
+pub mod rules;
+pub mod util;
