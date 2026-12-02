@@ -149,12 +149,46 @@ impl Finding {
     }
 }
 
-/// Shorten a string for display, keeping it on one line.
+/// Class of an invisible character.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Invisible {
+    /// Unicode tag characters (U+E0000-U+E007F), which mirror ASCII.
+    Tag,
+    ZeroWidth,
+    Bidi,
+}
+
+/// Classify characters that render as nothing (or reorder text) in most UIs.
+pub fn invisible_kind(c: char) -> Option<Invisible> {
+    match c as u32 {
+        0xE0000..=0xE007F => Some(Invisible::Tag),
+        0x200B..=0x200D
+        | 0x2060..=0x2064
+        | 0xFEFF
+        | 0x180E
+        | 0x00AD
+        | 0x034F
+        | 0x115F
+        | 0x1160
+        | 0x3164 => Some(Invisible::ZeroWidth),
+        0x200E | 0x200F | 0x202A..=0x202E | 0x2066..=0x2069 | 0x061C => Some(Invisible::Bidi),
+        _ => None,
+    }
+}
+
+/// Shorten a string for display, keeping it on one line and making
+/// invisible characters visible as `<U+XXXX>`.
 pub fn excerpt(s: &str, max: usize) -> String {
-    let flat: String = s
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
+    let mut flat = String::with_capacity(s.len());
+    for c in s.chars() {
+        if invisible_kind(c).is_some() {
+            flat.push_str(&format!("<U+{:04X}>", c as u32));
+        } else if c.is_control() {
+            flat.push(' ');
+        } else {
+            flat.push(c);
+        }
+    }
     if flat.chars().count() <= max {
         flat
     } else {
@@ -192,5 +226,6 @@ mod tests {
     fn excerpt_truncates_and_flattens() {
         assert_eq!(excerpt("a\nb", 10), "a b");
         assert_eq!(excerpt("abcdefgh", 4), "abc…");
+        assert_eq!(excerpt("a\u{200B}b", 20), "a<U+200B>b");
     }
 }

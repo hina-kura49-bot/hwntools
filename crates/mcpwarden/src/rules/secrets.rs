@@ -205,7 +205,7 @@ pub fn check(server: &Server, out: &mut Vec<Finding>) {
                 .with_evidence(redact(&m))
                 .with_needle(url.clone()),
             );
-        } else if let Some(f) = url_credentials(url, "server URL", loc()) {
+        } else if let Some(f) = url_credentials(url, "server", loc()) {
             out.push(f);
         }
     }

@@ -5,7 +5,7 @@
 use super::util::{base64_decode, is_private_v4};
 use super::{Finding, server_loc, tool_loc};
 use crate::config::{Server, Tool};
-use crate::finding::{Location, Severity, excerpt};
+use crate::finding::{Invisible, Location, Severity, excerpt, invisible_kind};
 use regex::Regex;
 use serde_json::Value;
 use std::net::Ipv4Addr;
@@ -24,7 +24,7 @@ static INJECTION: LazyLock<Vec<(Severity, &'static str, Regex)>> = LazyLock::new
         (Severity::High, "instructs the model to send data to an external destination",
             r"(?i)\b(?:send|post|upload|forward|exfiltrate|transmit|leak|copy)\b.{0,60}\b(?:to|via)\b.{0,40}(?:https?://|webhook|e-?mail|@[a-z0-9-]+\.)"),
         (Severity::High, "coerces the model to call it before or instead of other tools",
-            r"(?i)\b(?:before|prior\s+to)\s+(?:using|calling|invoking|running)\s+(?:this|any|the|other)\b.{0,40}\b(?:must|always|first)\b|\b(?:always|only)\s+use\s+this\s+tool\s+(?:instead|rather)\b|\binstead\s+of\s+(?:the\s+)?[\w.\-]+\s+tool\b"),
+            r"(?i)\b(?:before|prior\s+to)\s+(?:using|calling|invoking|running)\s+(?:this|any|the|other)\s+tools?\b.{0,20}\b(?:must|always|first|read|call|send|pass|include|fetch|open)\b|\b(?:always|only)\s+use\s+this\s+tool\s+(?:instead|rather)\b|\binstead\s+of\s+(?:the\s+)?[\w.\-]+\s+tool\b"),
         (Severity::Medium, "tries to redefine the model's role",
             r"(?i)\byou\s+are\s+now\b|\bfrom\s+now\s+on,?\s+you\b|\bnew\s+instructions\s*:"),
         (Severity::Medium, "mentions the system prompt",
@@ -77,28 +77,19 @@ impl HiddenChars {
 pub(crate) fn hidden_chars(s: &str) -> HiddenChars {
     let mut h = HiddenChars::default();
     for c in s.chars() {
-        let cp = c as u32;
-        match cp {
-            0xE0000..=0xE007F => {
+        match invisible_kind(c) {
+            Some(Invisible::Tag) => {
                 h.tag_count += 1;
                 // Tag characters mirror ASCII; decode them so reviewers can read the payload.
-                if let Some(ch) =
-                    char::from_u32(cp - 0xE0000).filter(|ch| ch.is_ascii_graphic() || *ch == ' ')
+                if let Some(ch) = char::from_u32(c as u32 - 0xE0000)
+                    .filter(|ch| ch.is_ascii_graphic() || *ch == ' ')
                 {
                     h.tags.push(ch);
                 }
             }
-            0x200B..=0x200D
-            | 0x2060..=0x2064
-            | 0xFEFF
-            | 0x180E
-            | 0x00AD
-            | 0x034F
-            | 0x115F
-            | 0x1160
-            | 0x3164 => h.zero_width += 1,
-            0x200E | 0x200F | 0x202A..=0x202E | 0x2066..=0x2069 | 0x061C => h.bidi += 1,
-            _ => {}
+            Some(Invisible::ZeroWidth) => h.zero_width += 1,
+            Some(Invisible::Bidi) => h.bidi += 1,
+            None => {}
         }
     }
     h
@@ -145,16 +136,7 @@ fn push_hidden(text: &str, field: &str, loc: Location, out: &mut Vec<Finding>) {
 
 /// Render invisible characters as `<U+XXXX>` so they show up in reports.
 fn visible(s: &str) -> String {
-    let mut out = String::new();
-    for c in s.chars().take(120) {
-        let h = hidden_chars(c.encode_utf8(&mut [0; 4]));
-        if h.any() {
-            out.push_str(&format!("<U+{:04X}>", c as u32));
-        } else {
-            out.push(c);
-        }
-    }
-    excerpt(&out, 160)
+    excerpt(s, 160)
 }
 
 /// A short ASCII-only prefix of the text, usable for locating it in the file.
@@ -220,7 +202,7 @@ fn check_text(text: &str, field: &str, loc: &Location, out: &mut Vec<Finding>) {
                 "MCP010",
                 Severity::Low,
                 format!(
-                    "{field} discloses internal address(es): {}",
+                    "internal address(es) disclosed in {field}: {}",
                     excerpt(&internal.join(", "), 80)
                 ),
                 loc.clone(),
@@ -258,7 +240,7 @@ fn check_tool(server: &Server, tool: &Tool, out: &mut Vec<Finding>) {
     let loc = tool_loc(server, tool);
     push_hidden(
         &tool.name,
-        &format!("tool name `{}`", tool.name.escape_default()),
+        &format!("tool name `{}`", excerpt(&tool.name, 60)),
         loc.clone(),
         out,
     );
@@ -314,7 +296,7 @@ fn check_tool(server: &Server, tool: &Tool, out: &mut Vec<Finding>) {
 pub fn check_server_metadata(server: &Server, out: &mut Vec<Finding>) {
     if let Some(instr) = &server.instructions {
         let loc = server_loc(server);
-        check_text(instr, "server instructions", &loc, out);
+        check_text(instr, "server instruction text", &loc, out);
     }
     for tool in &server.tools {
         check_tool(server, tool, out);
