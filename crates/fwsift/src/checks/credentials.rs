@@ -277,7 +277,7 @@ fn check_account_db(ctx: &FileCtx, kind: &str, out: &mut Vec<Finding>) {
 
 static PASSWORD_ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)\b([a-z0-9_]*(?:passwd|password|passphrase|passwort|pwd|pass|secret))["']?\s*(?::|=|==)\s*["']?([^\s"';,<>]{4,})"#,
+        r#"(?i)\b([a-z0-9_]*(?:passwd|password|passphrase|passwort|pwd|pass|secret))["']?\s*(?::|=|==)\s*(["']?)([^\s"';,<>]{4,})"#,
     )
     .unwrap()
 });
@@ -313,6 +313,9 @@ const PLACEHOLDERS: &[&str] = &[
     "enabled",
 ];
 
+static IDENT_PATH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$").unwrap());
+
 fn is_placeholder(key: &str, value: &str) -> bool {
     let v = value.to_ascii_lowercase();
     let k = key.to_ascii_lowercase();
@@ -330,6 +333,15 @@ fn is_placeholder(key: &str, value: &str) -> bool {
         || value.starts_with('-')
         || PLACEHOLDERS.contains(&v.as_str())
         || v.chars().all(|c| c == '*' || c == 'x')
+        || IDENT_PATH.is_match(value)
+}
+
+/// Source files where an unquoted right-hand side is almost always an identifier.
+fn is_code_file(rel: &str) -> bool {
+    matches!(
+        extension(rel).as_deref(),
+        Some("js" | "php" | "py" | "lua" | "asp")
+    )
 }
 
 /// Files in which we look for literal password assignments.
@@ -370,6 +382,7 @@ fn check_hardcoded(ctx: &FileCtx, out: &mut Vec<Finding>) {
     if !wants_password_scan(ctx.rel, ctx.data) {
         return;
     }
+    let code_file = is_code_file(ctx.rel);
     let text = ctx.text();
     for (no, raw) in numbered_lines(&text) {
         if raw.len() > 2000 {
@@ -395,8 +408,8 @@ fn check_hardcoded(ctx: &FileCtx, out: &mut Vec<Finding>) {
             continue;
         }
         if let Some(c) = PASSWORD_ASSIGN.captures(line) {
-            let (key, value) = (&c[1], &c[2]);
-            if is_placeholder(key, value) {
+            let (key, quoted, value) = (&c[1], !c[2].is_empty(), &c[3]);
+            if is_placeholder(key, value) || (code_file && !quoted) {
                 continue;
             }
             out.push(
@@ -530,6 +543,16 @@ mod tests {
             "password=none\npassword=${PASS}\nbypass=enabled\npassword=********\n",
         );
         assert!(f.is_empty(), "{f:?}");
+    }
+
+    #[test]
+    fn code_requires_quoted_literals() {
+        let f = run(
+            "/www/js/login.js",
+            "var password = form.password;\nlet pass = newPass;\nconst password = 'Sup3rSecret';\n",
+        );
+        assert_eq!(ids(&f), vec!["CRED-006"]);
+        assert_eq!(f[0].line, Some(3));
     }
 
     #[test]

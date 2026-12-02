@@ -68,7 +68,8 @@ static BIND_SHELL: LazyLock<Regex> = LazyLock::new(|| {
 const NON_LAUNCH_PREFIXES: &[&str] = &[
     "killall", "pkill", "kill", "pidof", "pgrep", "which", "test", "[", "[[", "if", "elif", "rm",
     "chmod", "chown", "echo", "printf", "grep", "ps", "stop", "case", "logger", "ln", "cp", "mv",
-    "touch", "local", "return", "while", "until", "type", "command",
+    "touch", "local", "return", "while", "until", "type", "command", "mkdir", "cat", "sed",
+    "install", "basename", "dirname", "readlink", "uci",
 ];
 
 fn segment_launches(segment: &str) -> bool {
@@ -314,7 +315,7 @@ mod tests {
     fn killing_or_testing_a_daemon_is_not_a_launch() {
         let f = run(
             "/etc/init.d/S50telnet",
-            "#!/bin/sh\n# telnetd is started by default\nkillall telnetd\n[ -x /usr/sbin/telnetd ] || exit 0\necho telnetd stopped\n",
+            "#!/bin/sh\n# telnetd is started by default\nkillall telnetd\n[ -x /usr/sbin/telnetd ] || exit 0\necho telnetd stopped\nmkdir -p /var/run/sshd\nPIDFILE=/var/run/dropbear.pid\n",
         );
         assert!(f.is_empty(), "{f:?}");
     }
