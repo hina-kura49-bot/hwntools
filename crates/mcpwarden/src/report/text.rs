@@ -36,10 +36,10 @@ pub fn render(report: &ScanReport, color: bool) -> String {
         }
         let mut ctx = Vec::new();
         if let Some(s) = &f.location.server {
-            ctx.push(format!("server={s}"));
+            ctx.push(format!("server={}", crate::finding::excerpt(s, 60)));
         }
         if let Some(t) = &f.location.tool {
-            ctx.push(format!("tool={t}"));
+            ctx.push(format!("tool={}", crate::finding::excerpt(t, 60)));
         }
         let sev = format!("{:<8}", f.severity.as_str().to_ascii_uppercase());
         let _ = writeln!(
