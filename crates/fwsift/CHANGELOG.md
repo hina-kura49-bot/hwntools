@@ -35,5 +35,5 @@ project uses [Semantic Versioning](https://semver.org/).
 - Output formats: human report, JSON, SARIF 2.1.0, CycloneDX 1.5 SBOM;
   `--fail-on` exit codes.
 
-[Unreleased]: https://github.com/hina-kura49/fwsift/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/hina-kura49/fwsift/releases/tag/v0.1.0
+[Unreleased]: https://github.com/reflex-hs/fwsift/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/reflex-hs/fwsift/releases/tag/v0.1.0

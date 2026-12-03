@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 
 pub const TOOL_NAME: &str = "fwsift";
 pub const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const TOOL_URI: &str = "https://github.com/hina-kura49/fwsift";
+pub const TOOL_URI: &str = "https://github.com/reflex-hs/fwsift";
 
 pub fn severity_counts(findings: &[Finding]) -> BTreeMap<&'static str, usize> {
     let mut m = BTreeMap::new();
