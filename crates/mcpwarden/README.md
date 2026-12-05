@@ -26,12 +26,17 @@ plus well-known MCP risks such as tool poisoning and supply-chain pulls.
 
 ## Install
 
-From source (requires Rust 1.88+):
+Requires Rust 1.88 or newer.
 
 ```sh
-cargo install --path .
-# or, once published:
-cargo install mcpwarden
+# latest version from GitHub (works today)
+cargo install --locked --git https://github.com/reflex-hs/mcpwarden
+
+# from crates.io (once published)
+cargo install --locked mcpwarden
+
+# from a checkout
+cargo install --locked --path .
 ```
 
 ## Usage
@@ -199,7 +204,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo install mcpwarden --locked
+      - run: cargo install --locked --git https://github.com/reflex-hs/mcpwarden
       - run: mcpwarden scan . --sarif -o mcpwarden.sarif --fail-on none
       - uses: github/codeql-action/upload-sarif@v3
         with:
