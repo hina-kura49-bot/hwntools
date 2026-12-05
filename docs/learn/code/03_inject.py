@@ -1,5 +1,5 @@
 from hwntools import UBoot
-from lab import device
+from hwntools.learn.lab import device
 
 io = device()
 ub = UBoot(io)

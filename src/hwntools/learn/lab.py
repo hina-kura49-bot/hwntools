@@ -1,8 +1,8 @@
-"""lab.py: the practice device for the hwntools Learn track.
+"""The practice device for the hwntools Learn track (``hwn learn`` and the docs lessons).
 
-Download this file next to your lesson scripts. It builds a small, synthetic router
-firmware image and wires it into the simulator that ships with hwntools
-(``hwntools.sim.FakeUBoot``). Nothing here talks to real hardware.
+Import it with ``from hwntools.learn.lab import device``. It builds a small, synthetic
+router firmware image and wires it into the simulator that ships with hwntools
+(``hwntools.sim.FakeUBoot``). Nothing here talks to real hardware or the network.
 
 What this file adds on top of the built-in simulator, so you know what is real and
 what is lab scaffolding:
@@ -15,9 +15,8 @@ what is lab scaffolding:
   closes the console after a number of ``md.b`` commands.
 * ``uart_at(baud)`` returns a console that only prints readable text at the right
   baud rate, for the autobaud lesson.
+* ``OpenOCDStandIn`` answers like OpenOCD's TCL port, for the JTAG lesson.
 * ``ctf_device()`` and ``check_flag()`` are for the final lesson.
-
-Code: MIT, Copyright (c) 2026 Reflex Hardware Security.
 """
 
 from __future__ import annotations
@@ -37,9 +36,11 @@ import zlib
 from hwntools.sim import FakeUBoot, SimDevice, SimTube
 
 __all__ = [
+    "FACTORY_ENV",
     "FLASH_SIZE",
     "LIVE_ENV",
     "RAM_ADDR",
+    "STOP_STRING_CANDIDATES",
     "LabUBoot",
     "OpenOCDStandIn",
     "check_flag",
@@ -247,14 +248,16 @@ class OpenOCDStandIn:
     """A few lines that answer like OpenOCD's TCL RPC port (6666), for a Cortex-M target.
 
     It knows ``version``, ``halt``, ``reg pc`` and ``read_memory`` on a 1 KiB flash at
-    ``0x08000000`` whose first two words are a vector table. Use it as a context manager;
-    ``.port`` is the TCP port to pass to ``OpenOCD(port=...)``.
+    ``0x08000000`` whose first two words are a vector table (initial stack pointer and
+    *reset_handler*). Use it as a context manager; ``.port`` is the TCP port to pass to
+    ``OpenOCD(port=...)``. It only listens on ``127.0.0.1``.
     """
 
     FLASH_BASE = 0x08000000
 
-    def __init__(self) -> None:
-        vectors = struct.pack("<II", 0x20005000, 0x08000135)  # initial SP, reset handler
+    def __init__(self, reset_handler: int = 0x08000135) -> None:
+        self.reset_handler = reset_handler
+        vectors = struct.pack("<II", 0x20005000, reset_handler)  # initial SP, reset handler
         self.flash = vectors + bytes(range(256)) * 4
         self.srv = socket.create_server(("127.0.0.1", 0))
         self.port = self.srv.getsockname()[1]
@@ -268,7 +271,7 @@ class OpenOCDStandIn:
         if cmd[:1] == ["halt"]:
             return "0 "
         if cmd == ["reg", "pc"]:
-            return "0 pc (/32): 0x08000134"
+            return f"0 pc (/32): {self.reset_handler & ~1:#010x}"
         if cmd[:1] == ["read_memory"]:
             addr, width, count = int(cmd[1], 0), int(cmd[2]), int(cmd[3])
             step = width // 8
@@ -278,13 +281,17 @@ class OpenOCDStandIn:
         return f'1 invalid command name "{cmd[0] if cmd else ""}"'
 
     def _serve(self) -> None:
-        conn, _ = self.srv.accept()
-        buf = b""
-        while data := conn.recv(4096):
-            buf += data
-            while b"\x1a" in buf:
-                req, _, buf = buf.partition(b"\x1a")
-                conn.sendall(self._answer(req.decode()).encode() + b"\x1a")
+        try:
+            conn, _ = self.srv.accept()
+            with conn:
+                buf = b""
+                while data := conn.recv(4096):
+                    buf += data
+                    while b"\x1a" in buf:
+                        req, _, buf = buf.partition(b"\x1a")
+                        conn.sendall(self._answer(req.decode()).encode() + b"\x1a")
+        except OSError:  # closed before or while a client was connected
+            return
 
     def __enter__(self) -> OpenOCDStandIn:
         return self

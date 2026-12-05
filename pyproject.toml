@@ -93,11 +93,16 @@ ignore = ["N818"]
 "src/hwntools/__init__.py" = ["F401", "F403"]
 "examples/*" = ["F403", "F405"]
 "tests/*" = ["PT011", "E501"]
+# hwn learn exercise files: named like 01_uart.py and left unfinished on purpose.
+"src/hwntools/learn/exercises/*" = ["N999", "F401", "F841", "PIE790", "RET501"]
+"src/hwntools/learn/solutions/*" = ["N999"]
 
 [tool.mypy]
 python_version = "3.10"
 strict = true
 files = ["src/hwntools"]
+# Learner-facing exercise files and their solutions are untyped on purpose; tests run them.
+exclude = ["src/hwntools/learn/(exercises|solutions)/"]
 warn_unreachable = true
 
 

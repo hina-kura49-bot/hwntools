@@ -35,19 +35,27 @@ $ hwn --version
 hwntools 0.3.0
 ```
 
-Then download **[`lab.py`](lab.py)** into the same folder. It is the practice device: it
-builds a small synthetic router firmware and plugs it into the simulator that ships with
-hwntools (`hwntools.sim`). Every lesson starts with `from lab import ...`.
+The practice device ships with hwntools as `hwntools.learn.lab`: it builds a small
+synthetic router firmware and plugs it into the simulator (`hwntools.sim`). Every lesson
+starts with `from hwntools.learn.lab import ...`; there is nothing else to download.
+
+!!! tip "Prefer the terminal? `hwn learn`"
+
+    The same lessons run as an interactive terminal tutorial with exercise files, automatic
+    checks, hints and saved progress: `pip install hwntools && hwn learn`.
+    See [Learn in your terminal](terminal.md).
 
 ??? info "What is real and what is lab scaffolding?"
 
     The consoles, prompts and timing come from hwntools' own simulator
     (`FakeUBoot`, `FakeLinuxShell`, `SimTube`), and every `UBoot`, `LinuxShell`, `autobaud`,
     `firmware`, `Flashrom` and `OpenOCD` call in the lessons is the real library code you
-    would run against a board. `lab.py` only adds what the simulator does not have: a
-    firmware image to find things in, an `sf read` command, a "loose cable", a console that
-    garbles text at the wrong baud rate, and stand-ins for the `flashrom` and OpenOCD
-    programs. The lessons say each time when a stand-in is used.
+    would run against a board. `hwntools.learn.lab`
+    ([source](https://github.com/reflex-hs/hwntools/blob/main/src/hwntools/learn/lab.py))
+    only adds what the simulator does not have: a firmware image to find things in, an
+    `sf read` command, a "loose cable", a console that garbles text at the wrong baud rate,
+    and stand-ins for the `flashrom` and OpenOCD programs. The lessons say each time when a
+    stand-in is used.
 
 Save each code block under the file name shown in its title and run it with
 `python <name>.py` from the same folder. The lessons build on each other's files (lesson 4

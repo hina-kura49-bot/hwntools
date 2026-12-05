@@ -16,6 +16,8 @@ description: Interrupt U-Boot's autoboot, read the environment and change the ke
 - what `bootcmd`, `bootargs` and `bootdelay` mean
 - the `init=/bin/sh` trick, and why hwntools never saves it for you
 
+**In your terminal:** `hwn learn 3` ([how](terminal.md))
+
 </div>
 
 ## Interrupt the countdown

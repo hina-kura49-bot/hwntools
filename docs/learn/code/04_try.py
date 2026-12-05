@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from hwntools import UBoot
-from lab import FLASH_SIZE, RAM_ADDR, device
+from hwntools.learn.lab import FLASH_SIZE, RAM_ADDR, device
 
 ub = UBoot(device(corrupt_md_every=3))  # every 3rd md.b loses a character
 ub.interrupt()

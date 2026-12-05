@@ -16,6 +16,8 @@ description: Open the simulated board's serial console and read its boot log wit
 - `recvuntil`, `recvline` and `recvline_contains`
 - what a boot log tells you before you touch anything
 
+**In your terminal:** `hwn learn 1` ([how](terminal.md))
+
 </div>
 
 ## A console is just a stream of bytes

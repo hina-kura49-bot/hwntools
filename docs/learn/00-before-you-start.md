@@ -16,6 +16,8 @@ description: What hardware hacking is, the usual path from serial console to fir
 - the usual path from a serial console to a firmware finding
 - what you may and may not do with these techniques
 
+**In your terminal:** `hwn learn 0` ([how](terminal.md))
+
 </div>
 
 ## What is hardware hacking?
@@ -74,17 +76,21 @@ out where that matters.
 
 !!! question "Try it"
 
-    Check that your setup works: in your `hwn-learn` folder, with `lab.py` next to it, run
-    `python -c "import lab, hwntools; print(hwntools.__version__, len(lab.firmware()))"`.
+    Check that your setup works: in your `hwn-learn` folder, run
+    `python -c "import hwntools; from hwntools.learn import lab; print(hwntools.__version__, len(lab.firmware()))"`.
 
 ??? success "Solution"
 
     ```console
-    $ python -c "import lab, hwntools; print(hwntools.__version__, len(lab.firmware()))"
+    $ python -c "import hwntools; from hwntools.learn import lab; print(hwntools.__version__, len(lab.firmware()))"
     0.3.0 32768
     ```
 
     `lab.firmware()` is the 32 KiB firmware image of the simulated router. If you see
-    `ModuleNotFoundError: No module named 'lab'`, `lab.py` is not in the current folder.
+    `ModuleNotFoundError: No module named 'hwntools.learn'`, your hwntools is older than
+    0.3.0: run `pip install -U hwntools`.
+
+    In a terminal, `hwn learn 0` does the same check and walks you through the rest of the
+    track (see [Learn in your terminal](terminal.md)).
 
 [Next: Talk to a UART :octicons-arrow-right-24:](01-talk-to-a-uart.md){ .md-button .md-button--primary }

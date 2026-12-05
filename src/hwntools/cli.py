@@ -261,6 +261,19 @@ def cmd_fw_analyze(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_learn(args: argparse.Namespace) -> int:
+    from .learn.app import run
+
+    return run(
+        args.action,
+        args.lesson,
+        directory=args.dir,
+        watch=args.watch,
+        yes=args.yes,
+        color=False if args.no_color else None,
+    )
+
+
 _FORCE_HELP = "replace an earlier hwn unpack in the output directory (other dirs are refused)"
 
 
@@ -377,6 +390,29 @@ def build_parser() -> argparse.ArgumentParser:
         help="exit 1 if a finding at or above this severity exists",
     )
     fa.set_defaults(func=cmd_fw_analyze)
+
+    from .learn.app import USAGE as LEARN_USAGE
+
+    le = sub.add_parser(
+        "learn",
+        help="interactive tutorial: hardware hacking on the built-in simulator",
+        description="Learn hwntools in your terminal, lesson by lesson, on a simulated "
+        "router. No hardware and no network needed.",
+        epilog=LEARN_USAGE,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    le.add_argument(
+        "action",
+        nargs="?",
+        default=None,
+        help="list | next | N | start | check | verify | watch | hint | solution | reset | console",
+    )
+    le.add_argument("lesson", nargs="?", default=None, help="lesson number (0 to 8)")
+    le.add_argument("--dir", "-d", default=None, help="workspace folder (default ./hwn-learn)")
+    le.add_argument("--watch", "-w", action="store_true", help="with check: re-check on save")
+    le.add_argument("--yes", "-y", action="store_true", help="do not ask before solution/reset")
+    le.add_argument("--no-color", action="store_true", help="plain output")
+    le.set_defaults(func=cmd_learn)
     return parser
 
 

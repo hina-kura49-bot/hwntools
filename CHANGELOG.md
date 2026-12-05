@@ -7,6 +7,18 @@ All notable changes to this project are documented here. The format follows
 ## [0.3.0] - Unreleased
 
 ### Added
+- `hwn learn`: an interactive terminal tutorial on the built-in simulator, like rustlings or
+  vimtutor. Nine lessons (0 to 8, the same as the Learn track of the docs) each create an
+  exercise file with TODOs in a workspace (`./hwn-learn` by default); `hwn learn check`
+  runs it in a child process against a simulated device and grades the result (random
+  baud rates, serial numbers and reset vectors where a fixed answer could be copied).
+  Also `check --watch` (re-check on save and move on), progressive `hint`, `solution`
+  (asks first), `reset`, `hwn learn console` (stop U-Boot by hand, lesson 3) and progress
+  saved in `.hwn-learn.json`. Offline; lesson 6 is skipped on Windows (needs `/bin/sh`).
+- `hwntools.learn.lab`: the Learn track's practice device (synthetic router firmware,
+  `sf read`, loose cable, garbling UART, OpenOCD stand-in, CTF board), moved from
+  `docs/learn/lab.py` into the package so the docs and `hwn learn` share one copy. The
+  docs lessons now import it instead of asking you to download `lab.py`.
 - `hwn console`: an interactive serial console for real ports, pyserial URLs, `tcp:HOST:PORT`
   (ser2net) and the simulator (`--sim`). Keys are sent one by one, so Ctrl-C reaches the
   target; Ctrl-] quits; Ctrl-T opens a small menu (send BREAK, hex view, local echo).

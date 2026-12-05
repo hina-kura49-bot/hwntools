@@ -1,5 +1,5 @@
 from hwntools import autobaud
-from lab import uart_at
+from hwntools.learn.lab import uart_at
 
 results = autobaud(opener=uart_at, bauds=[9600, 57600, 115200, 230400], sample_time=0.3)
 for r in results:

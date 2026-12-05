@@ -46,6 +46,19 @@ local echo, **?** lists the keys.
 
 <!-- hwn-help: console -->
 
+## hwn learn
+
+An interactive tutorial on the built-in simulator: lessons, exercise files, checks, hints
+and saved progress. See [Learn in your terminal](../learn/terminal.md).
+
+```console
+$ hwn learn                 # lessons and progress
+$ hwn learn next            # start the next lesson
+$ hwn learn check --watch   # re-check on every save
+```
+
+<!-- hwn-help: learn -->
+
 ## hwn uboot env
 
 Print the U-Boot environment, sorted, as `key=value` lines or JSON.

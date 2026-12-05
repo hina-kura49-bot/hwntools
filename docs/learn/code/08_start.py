@@ -1,5 +1,5 @@
 from hwntools import HwnTimeoutError, UBoot
-from lab import ctf_device
+from hwntools.learn.lab import ctf_device
 
 ub = UBoot(ctf_device())
 try:

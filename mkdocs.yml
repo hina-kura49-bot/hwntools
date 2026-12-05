@@ -145,6 +145,7 @@ not_in_nav: |
 nav:
   - Learn:
       - learn/index.md
+      - Learn in your terminal: learn/terminal.md
       - 0. Before you start: learn/00-before-you-start.md
       - 1. Talk to a UART: learn/01-talk-to-a-uart.md
       - 2. Find the baud rate: learn/02-find-the-baud-rate.md

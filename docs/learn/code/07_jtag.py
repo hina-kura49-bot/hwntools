@@ -1,5 +1,5 @@
 from hwntools import OpenOCD
-from lab import OpenOCDStandIn
+from hwntools.learn.lab import OpenOCDStandIn
 
 with OpenOCDStandIn() as server:  # real life: `openocd -f interface/... -f target/...`
     ocd = OpenOCD(port=server.port)

@@ -16,6 +16,8 @@ description: Log in with an empty root password and look around a Linux console 
 - `run()`, which gives you the output **and** the exit status
 - `read_file()`, to copy files out over a plain text console
 
+**In your terminal:** `hwn learn 6` ([how](terminal.md))
+
 </div>
 
 ## A console in front of the firmware you extracted

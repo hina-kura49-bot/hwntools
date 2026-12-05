@@ -23,6 +23,7 @@
   <a href="#install"><b>Install</b></a> ·
   <a href="#quickstart"><b>Quickstart</b></a> ·
   <a href="#try-everything-without-hardware"><b>Simulator</b></a> ·
+  <a href="#learn-in-your-terminal"><b>Learn</b></a> ·
   <a href="#safety"><b>Safety</b></a> ·
   <a href="https://reflex-hs.jp"><b>Reflex Hardware Security</b></a>
 </p>
@@ -102,6 +103,25 @@ print(ub.printenv()["bootcmd"], ub.dump(0x80000000, 0x1000)[:16].hex())
 > **Authorized use only.** hwntools is meant for testing devices you own or are explicitly
 > permitted to assess. Flash writes and environment changes can permanently damage
 > hardware. Read the [Safety](#safety) section before connecting anything.
+
+## Learn in your terminal
+
+New to hardware hacking? `hwn learn` is an interactive tutorial in the spirit of rustlings
+and vimtutor: nine short lessons on a simulated router (read a UART, find the baud rate,
+stop U-Boot, dump the flash, analyze the firmware, get a shell, JTAG, and a final CTF).
+Each lesson creates an exercise file with TODOs, and `hwn learn check` grades it against
+the simulator. No hardware, no network.
+
+```console
+pip install hwntools && hwn learn
+```
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/reflex-hs/hwntools/main/docs/assets/learn.gif" alt="hwn learn: the lesson list, lesson 1 and a passing check" width="820">
+</p>
+
+The same lessons, with more detail, are on the [Learn](https://hwntools.reflex-hs.jp/learn/)
+pages of the documentation.
 
 ## Install
 

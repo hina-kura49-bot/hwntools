@@ -16,6 +16,8 @@ description: Copy the SPI flash out over the serial console with md.b, survive a
 - `UBoot.dump()` and its retries
 - resuming a dump that broke halfway
 
+**In your terminal:** `hwn learn 4` ([how](terminal.md))
+
 </div>
 
 ## Flash to RAM, RAM to file
@@ -50,7 +52,7 @@ You now have `flash.bin`. Keep it: the next two lessons use it.
 
 !!! note "Simulator limit"
 
-    The built-in `FakeUBoot` has no `sf` command; `lab.py` adds a minimal one. The image is
+    The built-in `FakeUBoot` has no `sf` command; `hwntools.learn.lab` adds a minimal one. The image is
     only 32 KiB so the lesson runs in a second. A real 16 MiB flash over a 115200-baud
     console takes hours with `md.b` (each byte travels as about four characters), which is
     why the next part matters, and why lesson 7 shows faster ways.

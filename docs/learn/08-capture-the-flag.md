@@ -16,6 +16,8 @@ description: A locked-down simulated board hides a flag. Stop it, dump it, unpac
 - reading the boot setup to find the firmware
 - dumping, unpacking and searching for a hidden string
 
+**In your terminal:** `hwn learn 8` ([how](terminal.md))
+
 </div>
 
 ## The board
@@ -29,7 +31,7 @@ description: A locked-down simulated board hides a flag. Stop it, dump it, unpac
   plain text.
 
 Check your answer with `lab.check_flag("FLAG{...}")`, which returns `True` for the right
-flag (it compares hashes, so reading `lab.py` will not spoil it).
+flag (it compares hashes, so reading the lab source will not spoil it).
 
 ## Start here
 

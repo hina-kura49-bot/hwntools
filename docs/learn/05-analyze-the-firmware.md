@@ -16,6 +16,8 @@ description: Unpack the dump, find a forgotten init=/bin/sh in a backup U-Boot e
 - `firmware.unpack()` and what it finds
 - `hwn fw analyze` with the fwsift and bootlint audit tools
 
+**In your terminal:** `hwn learn 5` ([how](terminal.md))
+
 </div>
 
 ## Look before you unpack

@@ -16,6 +16,8 @@ description: Read a SPI flash with a clip and a debugger port with JTAG/SWD, usi
 - `OpenOCD`: halt a CPU, read registers and memory over JTAG/SWD
 - what you need in real life, and what the stand-ins here replace
 
+**In your terminal:** `hwn learn 7` ([how](terminal.md))
+
 </div>
 
 !!! note "These use stand-ins"

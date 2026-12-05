@@ -16,6 +16,8 @@ description: Garbage on the console? Let autobaud() try the common rates and sco
 - `autobaud()` and how it scores output
 - the `opener=` hook, which lets you scan anything that behaves like a port
 
+**In your terminal:** `hwn learn 2` ([how](terminal.md))
+
 </div>
 
 ## Garbage means the wrong speed
@@ -70,7 +72,7 @@ rate: at the right one the board answers with a login banner, at any other it se
 
     `uart_at()` takes a second argument, `true_baud`, the rate the simulated board really
     uses. Simulate a board that runs at **57600** and find that rate with `autobaud()`
-    without changing `lab.py`. Hint: `functools.partial`.
+    without changing the lab code. Hint: `functools.partial`.
 
 ??? success "Solution"
 

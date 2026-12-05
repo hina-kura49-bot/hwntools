@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from hwntools import UBoot
-from lab import FLASH_SIZE, RAM_ADDR, device
+from hwntools.learn.lab import FLASH_SIZE, RAM_ADDR, device
 
 
 def connect(**kwargs):

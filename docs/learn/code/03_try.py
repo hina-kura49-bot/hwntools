@@ -1,5 +1,5 @@
 from hwntools import SafetyError, UBoot
-from lab import device
+from hwntools.learn.lab import device
 
 ub = UBoot(device())
 ub.interrupt()

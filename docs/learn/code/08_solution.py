@@ -4,7 +4,7 @@ import re
 import shutil
 
 from hwntools import HwnTimeoutError, UBoot, firmware
-from lab import RAM_ADDR, STOP_STRING_CANDIDATES, check_flag, ctf_device
+from hwntools.learn.lab import RAM_ADDR, STOP_STRING_CANDIDATES, check_flag, ctf_device
 
 # 1. Find the stop string: one fresh power-on per guess.
 for key in STOP_STRING_CANDIDATES:
