@@ -21,6 +21,19 @@ honest about being heuristic. It does not replace manual review or emulation.
 
 ## Install
 
+Prebuilt binaries are published on PyPI for Linux (x86_64 and aarch64, glibc and
+musl), macOS (Apple Silicon and Intel) and Windows (x86_64), so no Rust toolchain is
+needed:
+
+```sh
+pipx install fwsift        # or: uv tool install fwsift, or pip install fwsift
+```
+
+[hwntools](https://github.com/reflex-hs/hwntools) installs it together with the other
+Reflex tools with `pip install "hwntools[tools]"`.
+
+To build from source with Cargo:
+
 ```sh
 # latest version from GitHub (works today)
 cargo install --locked --git https://github.com/reflex-hs/fwsift
@@ -35,7 +48,7 @@ cargo install --locked --path .
 cargo install --locked --git https://github.com/reflex-hs/fwsift --no-default-features
 ```
 
-Requires Rust 1.88 or newer.
+Building from source requires Rust 1.88 or newer.
 
 ## Usage
 
