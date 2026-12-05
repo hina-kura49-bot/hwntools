@@ -20,12 +20,19 @@ from __future__ import annotations
 from . import firmware, linux_shell, openocd, sim, spiflash, uart, uboot, util
 from .__about__ import __version__
 from .context import context
-from .exceptions import HwnError, HwnTimeoutError, ParseError, SafetyError, ToolNotFoundError
+from .exceptions import (
+    HwnError,
+    HwnTimeoutError,
+    ParseError,
+    ReconnectedError,
+    SafetyError,
+    ToolNotFoundError,
+)
 from .linux_shell import LinuxShell
 from .log import log
 from .openocd import OpenOCD
 from .spiflash import Flashrom
-from .tubes import Tube, process, remote, serial, serialtube
+from .tubes import Tube, find_port, list_ports, process, remote, serial, serialtube
 from .uart import autobaud
 from .uboot import UBoot
 from .util import *
@@ -38,6 +45,7 @@ __all__ = [
     "LinuxShell",
     "OpenOCD",
     "ParseError",
+    "ReconnectedError",
     "SafetyError",
     "ToolNotFoundError",
     "Tube",
@@ -45,8 +53,10 @@ __all__ = [
     "__version__",
     "autobaud",
     "context",
+    "find_port",
     "firmware",
     "linux_shell",
+    "list_ports",
     "log",
     "openocd",
     "process",

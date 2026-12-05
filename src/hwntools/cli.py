@@ -31,16 +31,34 @@ def _open_tube(args: argparse.Namespace) -> Tube:
         return remote(host, int(port))
     from .tubes.serialtube import serialtube
 
-    return serialtube(args.port, baudrate=args.baud)
+    return serialtube(
+        args.port,
+        baudrate=args.baud,
+        reconnect=getattr(args, "reconnect", False),
+        reconnect_timeout=getattr(args, "reconnect_timeout", 60.0),
+    )
+
+
+_PORT_HELP = "serial device, usb:VID:PID[:SERIAL], pyserial URL, or tcp:HOST:PORT (ser2net)"
+
+
+def _add_reconnect(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--reconnect",
+        action="store_true",
+        help="if the USB adapter disappears, wait for it (found by VID/PID/serial) and go on",
+    )
+    p.add_argument(
+        "--reconnect-timeout",
+        type=float,
+        default=60.0,
+        metavar="SECONDS",
+        help="how long --reconnect waits for the adapter (default 60)",
+    )
 
 
 def _add_port(p: argparse.ArgumentParser) -> None:
-    p.add_argument(
-        "--port",
-        "-p",
-        required=True,
-        help="serial device, pyserial URL, or tcp:HOST:PORT (ser2net)",
-    )
+    p.add_argument("--port", "-p", required=True, help=_PORT_HELP)
     p.add_argument("--baud", "-b", type=int, default=115200)
     p.add_argument("--prompt", default=None, help="U-Boot prompt (auto-detected by default)")
     p.add_argument(
@@ -144,8 +162,14 @@ def cmd_console(args: argparse.Namespace) -> int:
         else:
             from .tubes.serialtube import serialtube
 
-            tube = serialtube(port, baudrate=baud)
-            label = f"{port} @ {baud}"
+            st = serialtube(
+                port,
+                baudrate=baud,
+                reconnect=args.reconnect,
+                reconnect_timeout=args.reconnect_timeout,
+            )
+            tube = st
+            label = f"{port} @ {baud}" if st.port == port else f"{port} ({st.port}) @ {baud}"
         log.info("Connected to %s. Ctrl-] quits, Ctrl-T ? shows the keys", label)
     if args.log:
         log.info("Logging received data to %s", args.log)
@@ -161,6 +185,36 @@ def cmd_console(args: argparse.Namespace) -> int:
         ).run()
     finally:
         tube.close()
+
+
+def cmd_ports(args: argparse.Namespace) -> int:
+    from .tubes.serialtube import list_ports
+
+    ports = list_ports()
+    if args.usb:
+        ports = [p for p in ports if p.vid is not None]
+    if args.json:
+        rows = [
+            {
+                "device": p.device,
+                "description": p.description,
+                "vid": f"{p.vid:04x}" if p.vid is not None else None,
+                "pid": f"{p.pid:04x}" if p.pid is not None else None,
+                "serial_number": p.serial_number,
+                "location": p.location,
+                "manufacturer": p.manufacturer,
+                "selector": p.selector,
+            }
+            for p in ports
+        ]
+        print(json.dumps(rows, indent=2))
+        return 0
+    if not ports:
+        log.info("No serial ports found")
+        return 1
+    for p in ports:
+        print(f"{p.device:<28} {p.selector or '-':<34} {p.description}")
+    return 0
 
 
 def _read_input(path: str) -> bytes:
@@ -298,6 +352,7 @@ def build_parser() -> argparse.ArgumentParser:
     dump.add_argument("--chunk", type=_int, default=0x1000)
     dump.add_argument("--no-resume", action="store_true")
     dump.add_argument("--interrupt-timeout", type=float, default=60.0)
+    _add_reconnect(dump)
     dump.set_defaults(func=cmd_uboot_dump)
     env = ubsub.add_parser("env", help="print the U-Boot environment")
     _add_port(env)
@@ -315,7 +370,7 @@ def build_parser() -> argparse.ArgumentParser:
         "port",
         nargs="?",
         default=None,
-        help="serial device, pyserial URL, or tcp:HOST:PORT (ser2net)",
+        help=_PORT_HELP,
     )
     co.add_argument("--port", "-p", dest="port_opt", default=None, help="same as PORT")
     co.add_argument(
@@ -331,7 +386,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--eol", choices=["cr", "lf", "crlf"], default="cr", help="what Enter sends (default cr)"
     )
     co.add_argument("--hex", action="store_true", help="start in hex view")
+    _add_reconnect(co)
     co.set_defaults(func=cmd_console)
+
+    po = sub.add_parser("ports", help="list serial ports with USB VID/PID/serial number")
+    po.add_argument("--usb", action="store_true", help="only USB adapters")
+    po.add_argument("--json", action="store_true")
+    po.set_defaults(func=cmd_ports)
 
     ab = sub.add_parser("autobaud", help="guess the baud rate of a live UART")
     ab.add_argument("--port", "-p", required=True)

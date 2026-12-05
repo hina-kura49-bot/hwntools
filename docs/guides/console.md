@@ -11,6 +11,7 @@ $ hwn console COM3 -b 115200                           # Windows
 $ hwn console tcp:10.0.0.5:3001 --log session.log      # ser2net
 $ hwn console /dev/ttyUSB0 -b auto                     # run autobaud, then connect
 $ hwn console --sim                                    # a simulated U-Boot, no hardware
+$ hwn console usb:A50285BI --reconnect                 # find the adapter by serial number
 ```
 
 Serial ports need `pip install "hwntools[serial]"`; `--sim` and `tcp:` need nothing extra.
@@ -92,6 +93,21 @@ bootargs=console=ttyS0,115200 root=/dev/mtdblock3 rootfstype=squashfs
 
 For anything longer than a few commands, write a script with [tubes](serial.md) and
 [`UBoot`](uboot.md) instead.
+
+## Replugging the adapter
+
+With `--reconnect`, unplugging the USB adapter (or a hub reset) does not end the session. The
+console waits up to `--reconnect-timeout` seconds (60 by default) for the same adapter to come
+back, found again by its USB VID/PID/serial number even if it gets a new device name, shows a
+notice and carries on. The session log gets a marker line, so the gap is visible in the
+evidence:
+
+```text
+--- hwn console: reconnected: /dev/ttyUSB0 -> /dev/ttyUSB1 at 2026-12-06 14:03:11.207 ---
+```
+
+Use a `usb:` selector as the port (see `hwn ports`) to also find the adapter when you start the
+console after a replug.
 
 ## From Python
 
