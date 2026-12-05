@@ -22,14 +22,17 @@ honest about being heuristic. It does not replace manual review or emulation.
 ## Install
 
 ```sh
-# from a checkout
-cargo install --path .
+# latest version from GitHub (works today)
+cargo install --locked --git https://github.com/reflex-hs/fwsift
 
 # from crates.io (once published)
-cargo install fwsift
+cargo install --locked fwsift
+
+# from a checkout
+cargo install --locked --path .
 
 # build without any network code at all (drops the --osv feature)
-cargo install fwsift --no-default-features
+cargo install --locked --git https://github.com/reflex-hs/fwsift --no-default-features
 ```
 
 Requires Rust 1.88 or newer.
