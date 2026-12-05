@@ -4,6 +4,49 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- `pip install "hwntools[tools]"` installs prebuilt binaries of fwsift, bootlint, baudhound and
+  mcpwarden from PyPI (wheels for Linux x86_64/aarch64 glibc and musl, macOS arm64/x86_64 and
+  Windows x86_64), so the Rust tools no longer need a Rust toolchain. mcpwarden is published
+  as `hwntools-mcpwarden` because `mcpwarden` is too close to an existing PyPI project name.
+  `cargo install --git ...` still works as a fallback. `all` now includes `tools`.
+- Auto-reconnect: `serial(..., reconnect=True, reconnect_timeout=60)` waits for a USB-serial
+  adapter that dropped off the bus to come back, finds it again by USB VID/PID/serial number
+  (also under a new device name), reopens it with the same settings and raises the new
+  `ReconnectedError` so the caller can resynchronise. `UBoot.dump()` handles it by itself and
+  carries on from the last complete chunk; if the adapter does not come back, the partial file
+  is kept and the same call resumes it. `hwn console --reconnect` and
+  `hwn uboot dump --reconnect` (with `--reconnect-timeout`) expose it on the command line; the
+  console marks reconnects in its session log.
+- USB selectors as ports: `serial("usb:0403:6001:A50285BI")`, `"usb:A50285BI"` or
+  `"usb:10c4:ea60"` (also for `--port` and `hwn console`), plus `list_ports()`, `find_port()`
+  and the new `hwn ports` command (`--usb`, `--json`).
+- `UBoot(settle=..., always_settle=...)` to tune how long the line must be quiet before a
+  command when the console state is uncertain.
+- `benchmarks/bench_waits.py` measures command round trips and dumps on the simulator, over a
+  pseudo-terminal with pyserial and through a tube paced like a real UART.
+
+### Changed
+- Faster U-Boot and Linux shell commands: the fixed 20 ms wait before every command is gone.
+  After a command ended cleanly at the prompt, the next one is sent right away; hwntools only
+  waits for the line to go quiet when the state is uncertain (first command, after a timeout or
+  a reconnect, or when stray output arrives after the prompt), and that quiet time scales with
+  the baud rate. On the simulator a 256 KiB `dump()` went from 1.57 s to 0.15 s and 200 short
+  commands from 4.6 s to 3 ms; on a 115200 baud line the line itself remains the limit.
+- `UBoot.md()` scales its timeout with the tube's baud rate, so large chunks no longer time
+  out on slow lines (9600 baud and below).
+- Tool discovery also looks in the scripts directory of the running Python environment (where
+  pip puts the prebuilt binaries, even when the environment is not activated, as with pipx)
+  and in pip's `--user` scripts directory. The "tool not found" message suggests
+  `pip install "hwntools[tools]"` first.
+
+### Fixed
+- A U-Boot prompt string in the middle of a line, such as `=> ` in the ASCII column of `md.b`
+  output while dumping a U-Boot image, no longer ends a command early (which made the chunk
+  fail to parse and be retried).
+
 ## [0.3.0] - 2026-12-05
 
 ### Added
