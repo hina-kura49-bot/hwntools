@@ -83,10 +83,12 @@ def xor(*args: bytes | str | int, cut: str = "max") -> bytes:
 
 
 def enhex(data: bytes) -> str:
+    """Bytes to a lowercase hex string."""
     return data.hex()
 
 
 def unhex(text: str | bytes) -> bytes:
+    """Hex string to bytes. Whitespace is ignored; an odd length gets a leading ``0``."""
     if isinstance(text, bytes):
         text = text.decode("ascii")
     text = "".join(text.split())
@@ -96,10 +98,12 @@ def unhex(text: str | bytes) -> bytes:
 
 
 def b64e(data: bytes) -> str:
+    """Base64-encode *data* to ``str``."""
     return base64.b64encode(data).decode("ascii")
 
 
 def b64d(text: str | bytes) -> bytes:
+    """Base64-decode *text* (whitespace ignored, invalid characters rejected)."""
     if isinstance(text, str):
         text = text.encode("ascii")
     return base64.b64decode(b"".join(text.split()), validate=True)

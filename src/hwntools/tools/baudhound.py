@@ -1,6 +1,6 @@
 """Wrapper for ``baudhound``: find the UART and its settings in a logic-analyzer capture.
 
-https://github.com/reflex-hs/baudhound (``cargo install baudhound``)
+https://github.com/reflex-hs/baudhound (``cargo install --git https://github.com/reflex-hs/baudhound``)
 """
 
 from __future__ import annotations
@@ -17,6 +17,8 @@ __all__ = ["BaudhoundReport", "Candidate", "Channel", "UartResult", "analyze"]
 
 @dataclass(frozen=True)
 class Candidate:
+    """One baud rate / framing hypothesis for a channel, with its score and error counts."""
+
     baud: float
     standard: int | None
     framing: str
@@ -31,6 +33,8 @@ class Candidate:
 
 @dataclass(frozen=True)
 class UartResult(Candidate):
+    """The selected UART settings for a channel. Use :attr:`baudrate` for the rate to configure."""
+
     measured_baud: float | None = None
     nonstandard: bool = False
     bytes: int = 0
@@ -44,6 +48,8 @@ class UartResult(Candidate):
 
 @dataclass
 class Channel:
+    """One logic-analyzer channel: its detected role, the UART result if any and decoded text."""
+
     file: str
     index: int
     name: str
@@ -60,10 +66,13 @@ class Channel:
 
 @dataclass
 class BaudhoundReport(Report):
+    """Result of :func:`analyze`."""
+
     channels: list[Channel] = field(default_factory=list)
 
     @property
     def uarts(self) -> list[Channel]:
+        """Channels on which a UART was detected."""
         return [c for c in self.channels if c.uart is not None]
 
     @property

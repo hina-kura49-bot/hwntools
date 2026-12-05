@@ -3,7 +3,7 @@
 Edge-AI devices increasingly ship MCP (Model Context Protocol) servers; this scans the
 configs and tool descriptions pulled from a device or a project.
 
-https://github.com/reflex-hs/mcpwarden (``cargo install mcpwarden``)
+https://github.com/reflex-hs/mcpwarden (``cargo install --git https://github.com/reflex-hs/mcpwarden``)
 """
 
 from __future__ import annotations
@@ -22,6 +22,8 @@ PathArg = str | os.PathLike[str]
 
 @dataclass
 class McpwardenReport(Report):
+    """Result of :func:`scan`."""
+
     summary: dict[str, Any] = field(default_factory=dict)
     configs: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)

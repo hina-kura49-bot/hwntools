@@ -70,6 +70,8 @@ class UnpackResult:
         return "\n".join(lines)
 
     def to_dict(self) -> dict[str, Any]:
+        """JSON-ready summary with paths relative to :attr:`outdir`."""
+
         def rel(ps: list[Path]) -> list[str]:
             return [str(p.relative_to(self.outdir)) for p in ps]
 

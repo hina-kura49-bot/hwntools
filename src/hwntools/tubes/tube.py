@@ -267,6 +267,7 @@ class Tube(ABC):
 
     # ------------------------------------------------------------------ sending
     def send(self, data: bytes | bytearray | str | int) -> None:
+        """Send *data* (``str`` is encoded as latin-1, ``int`` as its decimal digits)."""
         raw = _b(data)
         if context.log_level <= logging.DEBUG:
             log.debug("Sent %#x bytes:", len(raw))
@@ -275,9 +276,11 @@ class Tube(ABC):
         self._send_raw(raw)
 
     def sendline(self, data: bytes | bytearray | str | int = b"") -> None:
+        """Send *data* followed by :attr:`newline`."""
         self.send(_b(data) + self.newline)
 
     def sendlines(self, lines: Iterable[bytes | str]) -> None:
+        """Send each item of *lines* with :meth:`sendline`."""
         for line in lines:
             self.sendline(line)
 
@@ -360,6 +363,7 @@ class Tube(ABC):
 
     # ------------------------------------------------------------------ lifecycle
     def close(self) -> None:
+        """Close the tube. Safe to call more than once; tubes also work as context managers."""
         if not self.closed:
             self.closed = True
             self._close()

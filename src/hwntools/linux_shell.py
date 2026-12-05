@@ -228,6 +228,7 @@ class LinuxShell:
         return self._tools[tool]
 
     def file_size(self, path: str) -> int:
+        """Return the size in bytes of the remote file *path* (``wc -c``)."""
         out = self.run(f"wc -c < {shlex.quote(path)}")
         if out.status != 0:
             raise HwnError(f"cannot read {path}: {out.strip()}")

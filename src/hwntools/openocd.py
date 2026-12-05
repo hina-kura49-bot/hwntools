@@ -85,6 +85,7 @@ class OpenOCD:
         return result
 
     def close(self) -> None:
+        """Close the RPC connection (OpenOCD keeps running)."""
         with contextlib.suppress(OSError):
             self.sock.close()
 
@@ -96,6 +97,7 @@ class OpenOCD:
 
     # ------------------------------------------------------------------ target control
     def version(self) -> str:
+        """Return OpenOCD's version string."""
         return self.cmd("version").strip()
 
     def targets(self) -> list[str]:
@@ -103,12 +105,15 @@ class OpenOCD:
         return self.cmd("target names").split()
 
     def halt(self, timeout_ms: int = 1000) -> None:
+        """Halt the current target, waiting up to *timeout_ms* milliseconds."""
         self.cmd(f"halt {timeout_ms}")
 
     def resume(self, address: int | None = None) -> None:
+        """Resume execution, at *address* if given."""
         self.cmd("resume" if address is None else f"resume {address:#x}")
 
     def step(self) -> None:
+        """Single-step one instruction."""
         self.cmd("step")
 
     def reset(self, mode: str = "halt") -> None:
@@ -179,9 +184,11 @@ class OpenOCD:
             self.cmd(f"write_memory {addr:#x} {width} {{{' '.join(hex(v) for v in part)}}}")
 
     def read_u32(self, address: int) -> int:
+        """Read one little-endian 32-bit word at *address* (32-bit access)."""
         return int.from_bytes(self.read_memory(address, 4, 32), "little")
 
     def write_u32(self, address: int, value: int) -> None:
+        """Write one little-endian 32-bit word at *address* (32-bit access)."""
         self.write_memory(address, value.to_bytes(4, "little"), 32)
 
     def dump(
@@ -222,6 +229,7 @@ class OpenOCD:
         return self.cmd(" ".join(parts), timeout=max(self.timeout, 120))
 
     def flash_banks(self) -> str:
+        """Return OpenOCD's ``flash banks`` listing."""
         return self.cmd("flash banks")
 
     def flash_read_bank(

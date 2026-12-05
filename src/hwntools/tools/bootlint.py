@@ -1,6 +1,6 @@
 """Wrapper for ``bootlint``: audit U-Boot env, FIT/DTB/DTS and kernel configs.
 
-https://github.com/reflex-hs/bootlint (``cargo install bootlint``)
+https://github.com/reflex-hs/bootlint (``cargo install --git https://github.com/reflex-hs/bootlint``)
 """
 
 from __future__ import annotations
@@ -17,6 +17,8 @@ __all__ = ["BootlintFile", "BootlintReport", "Score", "audit"]
 
 @dataclass(frozen=True)
 class Score:
+    """bootlint's overall score for one analysed file."""
+
     value: int
     passed: int
     total: int
@@ -24,6 +26,8 @@ class Score:
 
 @dataclass
 class BootlintFile:
+    """One analysed file: its detected type, score and findings, or the error that stopped it."""
+
     path: str
     kind: str | None
     findings: list[Finding]
@@ -34,6 +38,8 @@ class BootlintFile:
 
 @dataclass
 class BootlintReport(Report):
+    """Result of :func:`audit`."""
+
     files: list[BootlintFile] = field(default_factory=list)
     summary: dict[str, int] = field(default_factory=dict)
 

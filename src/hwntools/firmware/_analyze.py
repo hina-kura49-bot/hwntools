@@ -18,6 +18,8 @@ __all__ = ["AnalysisResult", "analyze"]
 
 @dataclass
 class AnalysisResult:
+    """Result of :func:`analyze`: the unpack result, the tool reports and the merged findings."""
+
     unpack: UnpackResult
     fwsift: list[fwsift.FwsiftReport] = field(default_factory=list)
     bootlint: list[bootlint.BootlintReport] = field(default_factory=list)
@@ -25,12 +27,14 @@ class AnalysisResult:
     warnings: list[str] = field(default_factory=list)
 
     def counts(self) -> dict[str, int]:
+        """Number of findings per severity, most severe first (all five keys present)."""
         c: dict[str, int] = dict.fromkeys(reversed(SEVERITIES), 0)
         for f in self.findings:
             c[f.severity] = c.get(f.severity, 0) + 1
         return c
 
     def to_dict(self) -> dict[str, Any]:
+        """JSON-ready summary: unpack info, severity counts, findings, components, warnings."""
         return {
             "unpack": self.unpack.to_dict(),
             "summary": self.counts(),

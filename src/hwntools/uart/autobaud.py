@@ -89,6 +89,8 @@ def score_output(data: bytes) -> float:
 
 @dataclass(frozen=True)
 class BaudResult:
+    """One tried baud rate: its :func:`score_output` score and the first 256 bytes received."""
+
     baud: int
     score: float
     sample: bytes

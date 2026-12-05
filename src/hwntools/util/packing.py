@@ -60,34 +60,42 @@ def unpack(
 
 
 def p8(value: int, endian: str | None = None, signed: bool = False) -> bytes:
+    """Pack *value* into 1 byte (see :func:`pack`)."""
     return pack(value, 8, endian, signed)
 
 
 def p16(value: int, endian: str | None = None, signed: bool = False) -> bytes:
+    """Pack *value* into 2 bytes (see :func:`pack`)."""
     return pack(value, 16, endian, signed)
 
 
 def p32(value: int, endian: str | None = None, signed: bool = False) -> bytes:
+    """Pack *value* into 4 bytes (see :func:`pack`)."""
     return pack(value, 32, endian, signed)
 
 
 def p64(value: int, endian: str | None = None, signed: bool = False) -> bytes:
+    """Pack *value* into 8 bytes (see :func:`pack`)."""
     return pack(value, 64, endian, signed)
 
 
 def u8(data: bytes, endian: str | None = None, signed: bool = False) -> int:
+    """Unpack exactly 1 byte into an int (see :func:`unpack`)."""
     return unpack(data, 8, endian, signed)
 
 
 def u16(data: bytes, endian: str | None = None, signed: bool = False) -> int:
+    """Unpack exactly 2 bytes into an int (see :func:`unpack`)."""
     return unpack(data, 16, endian, signed)
 
 
 def u32(data: bytes, endian: str | None = None, signed: bool = False) -> int:
+    """Unpack exactly 4 bytes into an int (see :func:`unpack`)."""
     return unpack(data, 32, endian, signed)
 
 
 def u64(data: bytes, endian: str | None = None, signed: bool = False) -> int:
+    """Unpack exactly 8 bytes into an int (see :func:`unpack`)."""
     return unpack(data, 64, endian, signed)
 
 

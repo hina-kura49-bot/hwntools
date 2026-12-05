@@ -67,6 +67,7 @@ class Finding:
     raw: Mapping[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
+        """The normalised fields as a dict (without ``raw``)."""
         return {
             "tool": self.tool,
             "rule_id": self.rule_id,
@@ -98,6 +99,7 @@ class Report:
 
     @property
     def max_severity(self) -> str | None:
+        """The highest severity among the findings, or ``None`` without findings."""
         if not self.findings:
             return None
         return max(self.findings, key=lambda f: severity_rank(f.severity)).severity

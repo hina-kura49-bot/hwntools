@@ -41,6 +41,7 @@ class SimDevice:
 
     # -- for subclasses
     def emit(self, data: bytes | str) -> None:
+        """Queue *data* as device output (``str`` is UTF-8 encoded)."""
         if isinstance(data, str):
             data = data.encode()
         with self._cond:
@@ -55,12 +56,14 @@ class SimDevice:
 
     # -- host side
     def write(self, data: bytes) -> None:
+        """Host side: deliver *data* to the device. Raises :class:`EOFError` once closed."""
         if self.closed:
             raise EOFError("device closed")
         self.received += data
         self.on_input(data)
 
     def read(self, numb: int, timeout: float | None) -> bytes:
+        """Host side: return up to *numb* bytes of output, ``b""`` on timeout."""
         end = None if timeout is None else time.monotonic() + timeout
         while True:
             self.tick()
@@ -77,6 +80,7 @@ class SimDevice:
                 self._cond.wait(0.02 if remaining is None else min(0.02, remaining))
 
     def close(self) -> None:
+        """Close the device; pending and future reads raise :class:`EOFError`."""
         self.closed = True
         with self._cond:
             self._cond.notify_all()
@@ -401,6 +405,7 @@ class FakeLinuxShell(_LineDevice):
 
     @property
     def prompt(self) -> str:
+        """The shell prompt, ``root@<hostname>:~# `` or ``user@<hostname>:~$ ``."""
         return f"root@{self.hostname}:~# " if self.root else f"user@{self.hostname}:~$ "
 
     def on_ctrl_c(self) -> None:
@@ -510,6 +515,7 @@ class PtyBridge:
                 del pending[:n]
 
     def close(self) -> None:
+        """Stop the bridge thread, close the pseudo-terminal and the device."""
         self._stop.set()
         self._thread.join(timeout=2)
         for fd in (self.master, self._slave):

@@ -75,18 +75,23 @@ class Logger:
             self.stream.flush()
 
     def debug(self, msg: str, *args: Any) -> None:
+        """Log at debug level (``[DEBUG]``)."""
         self._emit("debug", logging.DEBUG, msg, *args)
 
     def info(self, msg: str, *args: Any) -> None:
+        """Log an informational message (``[*]``)."""
         self._emit("info", logging.INFO, msg, *args)
 
     def success(self, msg: str, *args: Any) -> None:
+        """Log a success message (``[+]``)."""
         self._emit("success", logging.INFO, msg, *args)
 
     def failure(self, msg: str, *args: Any) -> None:
+        """Log a failure message (``[-]``) without raising."""
         self._emit("failure", logging.INFO, msg, *args)
 
     def warn(self, msg: str, *args: Any) -> None:
+        """Log a warning (``[!]``)."""
         self._emit("warn", logging.WARNING, msg, *args)
 
     warning = warn
@@ -143,6 +148,7 @@ class Progress:
             log_.stream.flush()
 
     def status(self, status: str, *args: Any, force: bool = False) -> None:
+        """Update the progress line (rate-limited without a terminal unless *force*)."""
         if self._done:
             return
         text = status % args if args else status
@@ -154,11 +160,13 @@ class Progress:
         self._write("progress", text, final=False)
 
     def success(self, status: str = "Done", *args: Any) -> None:
+        """Finish the progress line as successful."""
         if not self._done:
             self._done = True
             self._write("success", status % args if args else status, final=True)
 
     def failure(self, status: str = "Failed", *args: Any) -> None:
+        """Finish the progress line as failed."""
         if not self._done:
             self._done = True
             self._write("failure", status % args if args else status, final=True)

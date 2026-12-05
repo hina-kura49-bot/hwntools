@@ -1,6 +1,6 @@
 """Wrapper for ``fwsift``: static triage of an extracted rootfs or a raw firmware image.
 
-https://github.com/reflex-hs/fwsift (``cargo install fwsift``)
+https://github.com/reflex-hs/fwsift (``cargo install --git https://github.com/reflex-hs/fwsift``)
 """
 
 from __future__ import annotations
@@ -16,6 +16,8 @@ __all__ = ["Component", "FwsiftReport", "ImageSignature", "scan"]
 
 @dataclass(frozen=True)
 class Component:
+    """A software component found in the rootfs (SBOM entry), with its version and identifiers."""
+
     name: str
     version: str
     kind: str
@@ -27,6 +29,8 @@ class Component:
 
 @dataclass(frozen=True)
 class ImageSignature:
+    """A signature found in a raw image during image triage."""
+
     offset: int
     kind: str
     description: str
@@ -35,6 +39,8 @@ class ImageSignature:
 
 @dataclass
 class FwsiftReport(Report):
+    """Result of :func:`scan`: findings plus components, image signatures, ELF hardening stats."""
+
     rootfs: str | None = None
     image: str | None = None
     summary: dict[str, int] = field(default_factory=dict)

@@ -38,6 +38,8 @@ class FlashromError(HwnError):
 
 @dataclass(frozen=True)
 class FlashChip:
+    """A chip reported by flashrom. *size* is in bytes."""
+
     vendor: str
     name: str
     size: int  # bytes

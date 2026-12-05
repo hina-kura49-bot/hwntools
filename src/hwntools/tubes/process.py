@@ -123,9 +123,11 @@ class process(Tube):  # noqa: N801 - pwntools naming
         return self.proc.poll()
 
     def wait(self, timeout: float | None = None) -> int:
+        """Wait for the process to exit and return its exit code."""
         return self.proc.wait(timeout)
 
     def kill(self) -> None:
+        """Kill the process immediately."""
         self.proc.kill()
 
     def _close(self) -> None:

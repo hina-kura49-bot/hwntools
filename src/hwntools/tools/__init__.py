@@ -1,7 +1,8 @@
 """Thin wrappers around the standalone Reflex Rust CLIs.
 
-Each tool is a separate project installed with ``cargo install <name>``; hwntools runs it
-with ``--json`` and parses the result into dataclasses:
+Each tool is a separate project, installed with
+``cargo install --git https://github.com/reflex-hs/<name>`` (they are not on crates.io yet);
+hwntools runs it with ``--json`` and parses the result into dataclasses:
 
 * :func:`fwsift.scan` - firmware rootfs / image triage
 * :func:`bootlint.audit` - U-Boot env, FIT/DTB, kernel config audit

@@ -39,6 +39,8 @@ def shannon_entropy(data: bytes) -> float:
 
 @dataclass(frozen=True)
 class EntropyBlock:
+    """Shannon entropy (0.0 to 8.0 bits per byte) of the *size* bytes at *offset*."""
+
     offset: int
     size: int
     entropy: float
@@ -66,6 +68,8 @@ def entropy(data: bytes, block_size: int = 4096) -> list[float]:
 
 @dataclass(frozen=True)
 class SignatureMatch:
+    """A validated signature hit. *size* is the object length when the header tells it."""
+
     offset: int
     name: str
     description: str
@@ -78,6 +82,8 @@ Parser = Callable[[bytes, int], tuple[str, int | None, dict[str, object]] | None
 
 @dataclass(frozen=True)
 class Signature:
+    """A magic value to search for, with an optional header parser that validates a hit."""
+
     name: str
     magic: bytes
     parse: Parser | None = None

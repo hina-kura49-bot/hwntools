@@ -180,6 +180,7 @@ class UBoot:
         return data
 
     def version(self) -> str:
+        """Return the output of U-Boot's ``version`` command."""
         return self.run("version").strip()
 
     # ------------------------------------------------------------------ environment
@@ -189,6 +190,7 @@ class UBoot:
         return parse_env(out)
 
     def getenv(self, name: str) -> str | None:
+        """Return the value of one environment variable, or ``None`` if it is not set."""
         return self.printenv(name).get(name)
 
     def setenv(self, name: str, value: str | None) -> None:
