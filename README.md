@@ -13,11 +13,13 @@
   <a href="https://pypi.org/project/hwntools/"><img src="https://img.shields.io/pypi/v/hwntools?color=5b4ddb&label=PyPI" alt="PyPI"></a>
   <a href="https://pypi.org/project/hwntools/"><img src="https://img.shields.io/pypi/pyversions/hwntools?color=5b4ddb" alt="Python versions"></a>
   <a href="https://github.com/reflex-hs/hwntools/actions/workflows/ci.yml"><img src="https://github.com/reflex-hs/hwntools/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://hwntools.reflex-hs.jp"><img src="https://img.shields.io/badge/docs-hwntools.reflex--hs.jp-5b4ddb" alt="Documentation"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/reflex-hs/hwntools?color=17172b" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/core-zero%20dependencies-17172b" alt="Zero dependencies">
 </p>
 
 <p align="center">
+  <a href="https://hwntools.reflex-hs.jp"><b>Documentation</b></a> ·
   <a href="#install"><b>Install</b></a> ·
   <a href="#quickstart"><b>Quickstart</b></a> ·
   <a href="#try-everything-without-hardware"><b>Simulator</b></a> ·
@@ -116,6 +118,7 @@ firmware analysis, util) imports without any extra packages.
 | `serial` | `pyserial` | `serial()` / `serialtube`, `hwn uboot ...`, `hwn autobaud` |
 | `all` | `pyserial` | everything that is pip-installable and light |
 | `dev` | pytest, ruff, mypy, build, twine, ... | development |
+| `docs` | MkDocs Material, mkdocstrings | building the [documentation site](https://hwntools.reflex-hs.jp) |
 
 External programs are optional and used when present: `flashrom`, `openocd` (you run it),
 `unblob` (native or Docker image), `binwalk`, `unsquashfs`, `ubireader_extract_files`,
@@ -284,7 +287,10 @@ hwntools can drive four standalone Rust CLIs from Reflex Hardware Security. Each
 project; install the ones you need:
 
 ```console
-cargo install fwsift bootlint baudhound mcpwarden
+cargo install --git https://github.com/reflex-hs/fwsift      # not on crates.io yet
+cargo install --git https://github.com/reflex-hs/bootlint
+cargo install --git https://github.com/reflex-hs/baudhound
+cargo install --git https://github.com/reflex-hs/mcpwarden
 ```
 
 | Tool | Python | What it does |

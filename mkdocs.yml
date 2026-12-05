@@ -1,0 +1,168 @@
+site_name: hwntools
+site_description: >-
+  pwntools for hardware: a Python scripting toolkit for authorized hardware security
+  assessments (UART, U-Boot, Linux shells, JTAG/OpenOCD, SPI flash, firmware triage).
+site_url: https://hwntools.reflex-hs.jp/
+site_author: Reflex Hardware Security
+repo_url: https://github.com/reflex-hs/hwntools
+repo_name: reflex-hs/hwntools
+edit_uri: edit/main/docs/
+copyright: >-
+  Code: MIT, Copyright &copy; 2026 Reflex Hardware Security.
+  Illustrations: <a href="https://github.com/reflex-hs/reflex-design">Reflex Design</a>
+  by Reflex Hardware Security,
+  <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.
+
+# The site sources live in docs/ next to docs/art and docs/assets, which the README
+# also links to. Those stay where they are and are simply copied into the site.
+docs_dir: docs
+site_dir: site
+exclude_docs: |
+  art/LICENSE-ART.md
+
+theme:
+  name: material
+  custom_dir: docs/.overrides
+  language: en
+  logo: art/pcb.svg
+  favicon: art/pcb.svg
+  font:
+    text: Noto Sans JP
+    code: JetBrains Mono
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to system preference
+  icon:
+    repo: fontawesome/brands/github
+    edit: material/pencil
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - navigation.indexes
+    - navigation.instant
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.code.annotate
+    - content.action.edit
+    - content.action.view
+    - content.tabs.link
+    - toc.follow
+
+extra_css:
+  - stylesheets/extra.css
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/reflex-hs/hwntools
+      name: hwntools on GitHub
+    - icon: fontawesome/brands/python
+      link: https://pypi.org/project/hwntools/
+      name: hwntools on PyPI
+    - icon: material/web
+      link: https://reflex-hs.jp
+      name: Reflex Hardware Security
+
+hooks:
+  - docs/.hooks/hwn_help.py
+
+plugins:
+  - search
+  - mkdocstrings:
+      default_handler: python
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: google
+            extensions:
+              - docs/.hooks/griffe_rst.py:RstToMarkdown
+            show_source: false
+            show_root_heading: true
+            show_root_full_path: false
+            show_symbol_type_heading: true
+            show_symbol_type_toc: true
+            show_signature_annotations: true
+            separate_signature: true
+            signature_crossrefs: true
+            members_order: source
+            filters: ["!^_"]
+            merge_init_into_class: true
+            show_if_no_docstring: false
+            heading_level: 2
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Installation: getting-started/installation.md
+      - Simulator quickstart: getting-started/simulator.md
+  - Guides:
+      - UART and serial: guides/serial.md
+      - U-Boot: guides/uboot.md
+      - Linux shell: guides/linux-shell.md
+      - SPI flash: guides/spi-flash.md
+      - JTAG / SWD (OpenOCD): guides/openocd.md
+      - Firmware analysis: guides/firmware.md
+      - CLI reference: guides/cli.md
+  - API reference:
+      - reference/index.md
+      - hwntools: reference/hwntools.md
+      - Tubes: reference/tubes.md
+      - U-Boot: reference/uboot.md
+      - Linux shell: reference/linux_shell.md
+      - UART: reference/uart.md
+      - OpenOCD: reference/openocd.md
+      - SPI flash: reference/spiflash.md
+      - Firmware: reference/firmware.md
+      - Reflex tools: reference/tools.md
+      - Simulator: reference/sim.md
+      - Utilities: reference/util.md
+      - Context and logging: reference/context.md
+      - Exceptions: reference/exceptions.md
+  - Safety and legal: safety.md
+  - Changelog: changelog.md
+  - Contributing: contributing.md

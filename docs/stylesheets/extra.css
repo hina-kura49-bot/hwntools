@@ -1,0 +1,143 @@
+/* hwntools docs theme: Reflex Design palette (tokens from github.com/reflex-hs/reflex-design). */
+
+:root {
+  --rx-primary: #6d58f0;
+  --rx-violet: #8b77ff;
+  --rx-accent: #5b4ddb;
+  --rx-lavender: #b8b0ff;
+  --rx-accent-soft: #ece9ff;
+  --rx-ink: #17172b;
+  --rx-bg-soft: #f8f7fd;
+  --rx-bg-dark: #14112b;
+  --rx-night: #1a1538;
+  --rx-green: #2ee6a8;
+  --rx-red: #ff4d6d;
+}
+
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: var(--rx-primary);
+  --md-primary-fg-color--light: var(--rx-violet);
+  --md-primary-fg-color--dark: var(--rx-accent);
+  --md-primary-bg-color: #ffffff;
+  --md-accent-fg-color: var(--rx-accent);
+  --md-accent-fg-color--transparent: rgba(109, 88, 240, 0.1);
+  --md-typeset-a-color: var(--rx-accent);
+  --md-default-fg-color: #2c2c3f;
+  --md-code-bg-color: var(--rx-bg-soft);
+}
+
+[data-md-color-scheme="slate"] {
+  --md-hue: 248;
+  --md-primary-fg-color: #2a2358;
+  --md-primary-fg-color--light: var(--rx-violet);
+  --md-primary-fg-color--dark: var(--rx-night);
+  --md-accent-fg-color: var(--rx-lavender);
+  --md-accent-fg-color--transparent: rgba(184, 176, 255, 0.12);
+  --md-typeset-a-color: var(--rx-lavender);
+  --md-default-bg-color: var(--rx-bg-dark);
+  --md-code-bg-color: #1d1842;
+  --md-footer-bg-color: var(--rx-night);
+  --md-footer-bg-color--dark: #110e24;
+}
+
+/* Header and tabs: brand gradient in light mode. */
+[data-md-color-scheme="default"] .md-header,
+[data-md-color-scheme="default"] .md-tabs {
+  background: linear-gradient(135deg, #7c68f5 0%, var(--rx-primary) 55%, var(--rx-accent) 100%);
+}
+
+.md-header__button.md-logo img,
+.md-nav__button.md-logo img {
+  height: 1.8rem;
+  filter: drop-shadow(0 1px 1px rgba(23, 23, 43, 0.25));
+}
+
+.md-typeset h1,
+.md-typeset h2 {
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+[data-md-color-scheme="default"] .md-typeset h1 {
+  color: var(--rx-ink);
+}
+
+/* Home page hero. */
+.hwn-hero {
+  margin: 0 0 1.5rem;
+  padding: 1.5rem 1.5rem 1rem;
+  border-radius: 1rem;
+  background: linear-gradient(135deg, #ffffff 0%, var(--rx-accent-soft) 100%);
+  text-align: center;
+}
+
+[data-md-color-scheme="slate"] .hwn-hero {
+  background: linear-gradient(135deg, #2f2763 0%, #1d1842 100%);
+}
+
+.hwn-hero img {
+  width: 100%;
+  max-width: 720px;
+}
+
+.hwn-hero .hwn-tagline {
+  margin: 0.25rem 0 1rem;
+  font-size: 1.15rem;
+  color: var(--md-default-fg-color--light);
+}
+
+.hwn-hero .md-button {
+  margin: 0.25rem;
+}
+
+/* Feature cards with the Reflex illustrations. */
+.md-typeset .grid.cards > ul > li {
+  border-radius: 0.8rem;
+}
+
+.md-typeset .grid.cards img.hwn-icon {
+  float: right;
+  width: 64px;
+  margin: -0.2rem 0 0 0.6rem;
+}
+
+.md-typeset .md-button--primary {
+  background-color: var(--rx-primary);
+  border-color: var(--rx-primary);
+}
+
+.md-typeset .md-button--primary:hover {
+  background-color: var(--rx-accent);
+  border-color: var(--rx-accent);
+}
+
+[data-md-color-scheme="slate"] .md-typeset .md-button--primary {
+  color: #ffffff;
+}
+
+/* API reference: keep long signatures readable. */
+.doc-signature {
+  font-size: 0.8em;
+}
+
+.md-typeset .doc-heading code {
+  font-weight: 500;
+}
+
+/* Footer attribution line. */
+.md-copyright {
+  font-size: 0.62rem;
+  line-height: 1.5;
+}
+
+/* Dark mode: secondary buttons use the lavender accent so they stay readable. */
+[data-md-color-scheme="slate"] .md-typeset .md-button:not(.md-button--primary) {
+  color: var(--rx-lavender);
+  border-color: var(--rx-lavender);
+}
+
+[data-md-color-scheme="slate"] .md-typeset .md-button:not(.md-button--primary):hover {
+  color: #ffffff;
+  background-color: var(--rx-primary);
+  border-color: var(--rx-primary);
+}
