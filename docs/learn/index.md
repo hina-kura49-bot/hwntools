@@ -32,7 +32,7 @@ $ mkdir hwn-learn && cd hwn-learn
 $ python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 $ pip install hwntools
 $ hwn --version
-hwntools 0.2.0
+hwntools 0.3.0
 ```
 
 Then download **[`lab.py`](lab.py)** into the same folder. It is the practice device: it

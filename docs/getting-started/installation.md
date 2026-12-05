@@ -54,9 +54,9 @@ to the executable), then `PATH`, then `~/.cargo/bin` (or `$CARGO_HOME/bin`).
 
 ```console
 $ hwn --version
-hwntools 0.2.0
+hwntools 0.3.0
 $ python -c "import hwntools; print(hwntools.__version__)"
-0.2.0
+0.3.0
 ```
 
 Next: [try everything against the simulator](simulator.md), no hardware needed.

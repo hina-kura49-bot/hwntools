@@ -81,7 +81,7 @@ out where that matters.
 
     ```console
     $ python -c "import lab, hwntools; print(hwntools.__version__, len(lab.firmware()))"
-    0.2.0 32768
+    0.3.0 32768
     ```
 
     `lab.firmware()` is the 32 KiB firmware image of the simulated router. If you see
