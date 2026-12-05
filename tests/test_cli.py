@@ -69,6 +69,11 @@ def test_fw_unpack_and_analyze(
     assert "rootfs" in out
     assert "backend: python" in out
     assert "etc/" in out
+    assert "info: U-Boot env (single" in out
+    assert "warning: U-Boot env" not in out
+    assert main(["-q", "fw", "unpack", str(f), "--backend", "python"]) == 2  # not empty
+    assert main(["-q", "fw", "unpack", str(f), "--backend", "python", "--force"]) == 0
+    assert "backend: python" in capsys.readouterr().out
     assert (
         main(
             [
@@ -85,7 +90,9 @@ def test_fw_unpack_and_analyze(
         )
         == 0
     )
-    assert json.loads(capsys.readouterr().out)["rootfs"]
+    unpacked = json.loads(capsys.readouterr().out)
+    assert unpacked["rootfs"]
+    assert any("U-Boot env" in n for n in unpacked["notes"])
 
     bindir = tmp_path / "bin"
     use_recording(monkeypatch, bindir, "fwsift", "fwsift_findings")
@@ -96,6 +103,14 @@ def test_fw_unpack_and_analyze(
     out = capsys.readouterr().out
     assert "CRED-001" in out
     assert "CRITICAL" in out
+    assert "info: U-Boot env" in out
+    assert (
+        main(
+            ["-q", "fw", "analyze", str(f), "-o", str(tmp_path / "a"), "--backend", "python", "-f"]
+        )
+        == 0
+    )
+    capsys.readouterr()
     assert (
         main(
             [

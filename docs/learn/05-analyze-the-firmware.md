@@ -105,8 +105,8 @@ Findings: critical 3, high 3, medium 4, low 6
   LOW      BL-ENV-005   No runtime environment access control (.flags)  00002000.uboot-env.bin [.flags]
   LOW      BL-ENV-007   Kernel booted without signature verification  00001000.uboot-env.bin [bootcmd]
   LOW      BL-ENV-007   Kernel booted without signature verification  00002000.uboot-env.bin [bootcmd]
-warning: U-Boot env (single, 0x1000 bytes) found at 0x1000
-warning: U-Boot env (single, 0x1000 bytes) found at 0x2000
+info: U-Boot env (single, 0x1000 bytes) found at 0x1000
+info: U-Boot env (single, 0x1000 bytes) found at 0x2000
 ```
 
 The first finding is the `init=/bin/sh` you just found by hand. The others are the next

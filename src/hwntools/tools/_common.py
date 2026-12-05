@@ -134,8 +134,9 @@ def find_tool(name: str) -> str:
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(candidate)
     raise ToolNotFoundError(
-        f"{name} is not installed. Install it with `cargo install {name}` "
-        f"(source: {_REPO.format(name=name)}) or set HWNTOOLS_{name.upper()} to its path."
+        f"{name} is not installed. Install it with "
+        f"`cargo install --git {_REPO.format(name=name)}` (needs Rust: https://rustup.rs) "
+        f"or set HWNTOOLS_{name.upper()} to its path."
     )
 
 

@@ -25,6 +25,7 @@ class AnalysisResult:
     bootlint: list[bootlint.BootlintReport] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
     def counts(self) -> dict[str, int]:
         """Number of findings per severity, most severe first (all five keys present)."""
@@ -45,6 +46,7 @@ class AnalysisResult:
                 for c in r.components
             ],
             "warnings": self.warnings,
+            "notes": self.notes,
         }
 
     def report(self, limit: int = 40) -> str:
@@ -75,8 +77,8 @@ class AnalysisResult:
             )
         if len(self.findings) > limit:
             lines.append(f"  ... {len(self.findings) - limit} more (use --json for all)")
-        for w in self.warnings:
-            lines.append(f"warning: {w}")
+        lines += [f"info: {n}" for n in self.notes]
+        lines += [f"warning: {w}" for w in self.warnings]
         return "\n".join(lines)
 
 
@@ -86,14 +88,16 @@ def analyze(
     backend: str = "auto",
     osv: bool = False,
     timeout: float | None = None,
+    force: bool = False,
 ) -> AnalysisResult:
     """Unpack *image*, run ``fwsift`` on every root filesystem and ``bootlint`` on DTB/FIT,
     U-Boot env and kernel config candidates; merge the findings (most severe first).
 
     Missing tools are reported as warnings, so the unpack result is always returned.
+    *force* is passed to :func:`~hwntools.firmware.unpack` (redo an earlier extraction).
     """
-    up = unpack(image, outdir, backend=backend, timeout=timeout)
-    res = AnalysisResult(unpack=up, warnings=list(up.warnings))
+    up = unpack(image, outdir, backend=backend, timeout=timeout, force=force)
+    res = AnalysisResult(unpack=up, warnings=list(up.warnings), notes=list(up.notes))
 
     for root in up.rootfs:
         try:

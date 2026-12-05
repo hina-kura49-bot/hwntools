@@ -51,6 +51,7 @@ class FallbackExtractor:
     written: int = 0
     files: int = 0
     warnings: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)  # informational, not problems
     missing_tools: set[str] = field(default_factory=set)
     _counter: int = 0
 
@@ -290,9 +291,7 @@ class FallbackExtractor:
                     self._write(
                         dirpath, f"{crc_off:08x}.uboot-env.bin", data[crc_off : crc_off + size]
                     )
-                    self.warnings.append(
-                        f"U-Boot env ({kind}, {size:#x} bytes) found at {crc_off:#x}"
-                    )
+                    self.notes.append(f"U-Boot env ({kind}, {size:#x} bytes) found at {crc_off:#x}")
                     break
                 pos = data.find(key, pos + len(key))
 

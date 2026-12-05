@@ -24,7 +24,7 @@ Findings: critical 2, high 1, medium 3, low 3
   LOW      BL-ENV-003   U-Boot console not silenced  00000040.uboot-env.bin [silent]
   LOW      BL-ENV-005   No runtime environment access control (.flags)  00000040.uboot-env.bin [.flags]
   LOW      BL-ENV-007   Kernel booted without signature verification  00000040.uboot-env.bin [bootcmd]
-warning: U-Boot env (single, 0x1000 bytes) found at 0x40
+info: U-Boot env (single, 0x1000 bytes) found at 0x40
 warning: cpio: skipped unsafe member: path traversal in member name '../cpio-escape'
 ```
 
@@ -76,9 +76,15 @@ print(res.tree())
 ```
 
 The output directory (default `<image>.extracted` next to the image) must be new or empty.
+To redo an extraction, pass `force=True` (`--force` on the command line): hwntools then empties
+the directory first, but only if an earlier `unpack()` created it (it leaves a marker,
+`.hwntools/unpack.json`). Any other non-empty directory is refused even with `force=True`, so a
+mistyped `-o` cannot wipe unrelated files.
 After extraction the tree is classified: root filesystems (directories with `etc/` and `bin/` or
 `sbin/`), kernels, device trees and FIT images, U-Boot environment candidates and kernel
-configs. `res.warnings` lists what could not be extracted and which tools to install.
+configs. `res.warnings` lists problems (what could not be extracted, which tools to install);
+`res.notes` lists plain information such as where a U-Boot environment was found. The CLI
+prints them as `warning:` and `info:` lines.
 
 ### Backends
 
@@ -142,13 +148,8 @@ Both tools are separate programs (see
 
 ```text
 Findings: none
-warning: fwsift is not installed. Install it with `cargo install fwsift` (source: https://github.com/reflex-hs/fwsift) or set HWNTOOLS_FWSIFT to its path.
+warning: fwsift is not installed. Install it with `cargo install --git https://github.com/reflex-hs/fwsift` (needs Rust: https://rustup.rs) or set HWNTOOLS_FWSIFT to its path.
 ```
-
-!!! note
-    The tools are not on crates.io yet, so use `cargo install --git
-    https://github.com/reflex-hs/fwsift` (and the same for `bootlint`) rather than the command
-    in the message.
 
 `osv=True` (`--osv` on the command line) lets fwsift query [OSV](https://osv.dev/) for known
 vulnerabilities in the components it found. This is the only option that uses the network.

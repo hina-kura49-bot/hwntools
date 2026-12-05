@@ -36,6 +36,7 @@ __all__ = ["DOCKER_IMAGE", "UnpackResult", "classify_tree", "docker_available", 
 
 DOCKER_IMAGE = "ghcr.io/onekey-sec/unblob:latest"
 _META = ".hwntools"
+_MARKER = "unpack.json"  # inside _META; marks a directory created by unpack()
 _FS_HANDLERS = re.compile(r"squashfs|ubi|jffs2|cramfs|yaffs|romfs|ext|erofs", re.I)
 
 
@@ -52,21 +53,25 @@ class UnpackResult:
     dtbs: list[Path] = field(default_factory=list)
     env_candidates: list[Path] = field(default_factory=list)
     kconfigs: list[Path] = field(default_factory=list)
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)  # problems: missing tools, skipped data
+    notes: list[str] = field(default_factory=list)  # informational, e.g. "U-Boot env found"
     report: Any = None  # unblob JSON report when available
 
     def tree(self, max_entries: int = 200) -> str:
-        """Indented listing of the extracted tree (directories first)."""
+        """Indented listing of the extracted tree: each entry sits under its parent
+        directory, sub-directories before files, both sorted by name."""
         lines: list[str] = []
-        for path in _walk(self.outdir):
-            rel = path.relative_to(self.outdir)
+        for path, depth in _walk_tree(self.outdir):
             if len(lines) >= max_entries:
                 lines.append("...")
                 break
-            suffix = "/" if path.is_dir() and not path.is_symlink() else ""
             if path.is_symlink():
                 suffix = f" -> {os.readlink(path)}"
-            lines.append("  " * (len(rel.parts) - 1) + rel.name + suffix)
+            elif path.is_dir():
+                suffix = "/"
+            else:
+                suffix = ""
+            lines.append("  " * depth + path.name + suffix)
         return "\n".join(lines)
 
     def to_dict(self) -> dict[str, Any]:
@@ -86,6 +91,7 @@ class UnpackResult:
             "env_candidates": rel(self.env_candidates),
             "kconfigs": rel(self.kconfigs),
             "warnings": self.warnings,
+            "notes": self.notes,
         }
 
 
@@ -101,6 +107,28 @@ def _walk(root: Path) -> Iterator[Path]:
             yield base / d
         for f in sorted(filenames):
             yield base / f
+
+
+def _walk_tree(root: Path, depth: int = 0) -> Iterator[tuple[Path, int]]:
+    """Depth-first walk for :meth:`UnpackResult.tree`: ``(path, depth)`` in display order.
+
+    Symlinks are listed but never followed; hwntools' metadata dir is skipped.
+    """
+    try:
+        entries = sorted(root.iterdir(), key=lambda p: p.name)
+    except OSError:
+        return
+    dirs: list[Path] = []
+    others: list[Path] = []
+    for p in entries:
+        if p.name == _META:
+            continue
+        (dirs if p.is_dir() and not p.is_symlink() else others).append(p)
+    for d in dirs:
+        yield d, depth
+        yield from _walk_tree(d, depth + 1)
+    for f in others:
+        yield f, depth
 
 
 def _head(path: Path, n: int) -> bytes:
@@ -226,6 +254,22 @@ def _unblob_problems(report: Any) -> list[str]:
     return problems
 
 
+def _mark(outdir: Path, image: Path) -> None:
+    """Record that *outdir* belongs to :func:`unpack`, so ``force=True`` may clear it later."""
+    from ..__about__ import __version__
+
+    meta = outdir / _META
+    meta.mkdir(exist_ok=True)
+    (meta / _MARKER).write_text(
+        json.dumps({"tool": "hwntools", "version": __version__, "image": str(image)}) + "\n"
+    )
+
+
+def _is_marked(outdir: Path) -> bool:
+    marker = outdir / _META / _MARKER
+    return marker.is_file() and not marker.is_symlink()
+
+
 def _clear(outdir: Path) -> None:
     for child in outdir.iterdir():
         if child.is_dir() and not child.is_symlink():
@@ -331,13 +375,15 @@ def _binwalk(exe: str, image: Path, outdir: Path, timeout: float) -> None:
 _POSTSCAN_MAX = 64 * 1024 * 1024
 
 
-def _postscan(outdir: Path, limits: Limits, timeout: float) -> list[str]:
+def _postscan(outdir: Path, limits: Limits, timeout: float) -> tuple[list[str], list[str]]:
     """Run the built-in carver over chunks the external tool left unidentified.
 
     unblob/binwalk do not split out U-Boot environments and may leave uImage kernels,
     DTB/FIT blobs or the kernel's embedded config inside "unknown" chunks. Results go to a
-    ``<chunk>.hwn`` directory next to the chunk, inside *outdir*.
+    ``<chunk>.hwn`` directory next to the chunk, inside *outdir*. Returns
+    ``(warnings, notes)``.
     """
+    warnings: list[str] = []
     notes: list[str] = []
     found = classify_tree(outdir)
     targets = [
@@ -356,8 +402,9 @@ def _postscan(outdir: Path, limits: Limits, timeout: float) -> list[str]:
             fx.warnings.append(f"post-scan stopped: {exc}")
         if sub.exists() and not any(sub.iterdir()):
             sub.rmdir()
-        notes += [f"{chunk.relative_to(outdir)}: {w}" for w in fx.warnings]
-    return notes
+        warnings += [f"{chunk.relative_to(outdir)}: {w}" for w in fx.warnings]
+        notes += [f"{chunk.relative_to(outdir)}: {n}" for n in fx.notes]
+    return warnings, notes
 
 
 def unpack(
@@ -367,11 +414,17 @@ def unpack(
     limits: Limits | None = None,
     timeout: float | None = None,
     docker_image: str = DOCKER_IMAGE,
+    force: bool = False,
 ) -> UnpackResult:
     """Extract *image* into *outdir* (default ``<image>.extracted`` next to it).
 
     *backend* is ``auto``, ``unblob``, ``docker``, ``binwalk`` or ``python``. The output
     directory must be new or empty; extractors never write outside it.
+
+    With *force*, a non-empty *outdir* left by an earlier :func:`unpack` is emptied and the
+    extraction redone. Only directories carrying hwntools' marker (``.hwntools/unpack.json``,
+    written by every :func:`unpack`) are ever cleared: any other non-empty directory is
+    refused even with *force*, so a mistyped ``-o`` cannot wipe unrelated files.
     """
     src = Path(image).resolve()
     if not src.is_file():
@@ -380,11 +433,26 @@ def unpack(
     dest = dest.resolve()
     if dest == src.parent or dest in src.parents:
         raise HwnError("output directory must not contain the input's directory")
+    if dest.exists() and not dest.is_dir():
+        raise HwnError(f"output path {dest} exists and is not a directory")
     if dest.exists() and any(dest.iterdir()):
-        raise HwnError(f"output directory {dest} is not empty")
+        if not force:
+            raise HwnError(
+                f"output directory {dest} is not empty "
+                "(use --force / force=True to replace an earlier unpack)"
+            )
+        if not _is_marked(dest):
+            raise HwnError(
+                f"refusing to clear {dest}: it was not created by hwntools unpack "
+                f"(no {_META}/{_MARKER}); remove it yourself or pick another output directory"
+            )
+        log.info("Removing the previous extraction in %s", dest)
+        _clear(dest)
     dest.mkdir(parents=True, exist_ok=True)
+    _mark(dest, src)
     t = context.tool_timeout if timeout is None else timeout
     warnings: list[str] = []
+    notes: list[str] = []
     report: Any = None
     used = ""
 
@@ -420,6 +488,7 @@ def unpack(
                         + " (retrying in Docker)"
                     )
                     _clear(dest)
+                    _mark(dest, src)
                     continue
                 warnings += [f"unblob: {p}" for p in problems]
                 used = "unblob"
@@ -452,6 +521,7 @@ def unpack(
                 except ExtractionLimitError as exc:
                     fx.warnings.append(f"extraction stopped: {exc}")
                 warnings += fx.warnings
+                notes += fx.notes
                 if fx.missing_tools:
                     warnings.append(
                         "install for full extraction: " + ", ".join(sorted(fx.missing_tools))
@@ -462,7 +532,9 @@ def unpack(
         break
 
     if used in ("unblob", "unblob-docker", "binwalk"):
-        warnings += _postscan(dest, limits or Limits(), t)
+        post_warnings, post_notes = _postscan(dest, limits or Limits(), t)
+        warnings += post_warnings
+        notes += post_notes
     found = classify_tree(dest)
     result = UnpackResult(
         image=src,
@@ -475,6 +547,7 @@ def unpack(
         env_candidates=found["env"],
         kconfigs=found["kconfigs"],
         warnings=warnings,
+        notes=notes,
         report=report,
     )
     log.success(

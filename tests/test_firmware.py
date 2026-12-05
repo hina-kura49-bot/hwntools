@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import gzip
 import json
 import lzma
@@ -168,7 +169,8 @@ def test_unpack_python_full_image(tmp_path: Path) -> None:
     assert any(p.name == "ikconfig.config" for p in res.kconfigs)
     assert any(p.suffix == ".dtb" and ".fit" in p.name for p in res.dtbs)
     assert any(p.name.endswith("uboot-env.bin") for p in res.env_candidates)
-    assert any("U-Boot env (single" in w for w in res.warnings)
+    assert any("U-Boot env (single" in n for n in res.notes)
+    assert not any("U-Boot env" in w for w in res.warnings)
     assert any("cpio: skipped unsafe" in w for w in res.warnings)
     assert (
         res.outdir / f"{img.full_image().find(b'070701'):08x}.cpio-root" / "initrd" / "init"
@@ -194,7 +196,7 @@ def test_unpack_uimage_crc_and_redundant_env(tmp_path: Path) -> None:
     res = fw.unpack(image, tmp_path / "o", backend="python")
     assert any("header CRC mismatch" in w for w in res.warnings)
     assert any("truncated payload" in w for w in res.warnings)
-    assert any("redundant, 0x2000" in w for w in res.warnings)
+    assert any("redundant, 0x2000" in n for n in res.notes)
     assert any(p.name == "payload.bin" for p in res.files)
 
 
@@ -386,7 +388,8 @@ def test_unblob_unknown_chunk_postscan(
     assert env
     assert ".unknown.hwn" in str(env[0])
     assert not any(p.name.endswith(".unknown") for p in res.env_candidates)
-    assert any("U-Boot env (single" in w for w in res.warnings)
+    assert any("U-Boot env (single" in n for n in res.notes)
+    assert not any("U-Boot env" in w for w in res.warnings)
 
 
 def test_unblob_falls_back_to_docker(fakebin: Path, tmp_path: Path) -> None:
@@ -538,8 +541,10 @@ def test_analyze_without_tools_still_unpacks(
     monkeypatch.setenv("CARGO_HOME", str(tmp_path / "nocargo"))
     res = fw.analyze(_image(tmp_path), tmp_path / "out", backend="python")
     assert res.findings == []
-    assert any("cargo install fwsift" in w for w in res.warnings)
-    assert any("cargo install bootlint" in w for w in res.warnings)
+    assert any("cargo install --git https://github.com/reflex-hs/fwsift" in w for w in res.warnings)
+    assert any(
+        "cargo install --git https://github.com/reflex-hs/bootlint" in w for w in res.warnings
+    )
     assert "Findings: none" in res.report()
 
 
@@ -588,3 +593,71 @@ def test_real_docker_unblob_squashfs(tmp_path: Path) -> None:
     assert res.backend == "unblob-docker"
     assert res.rootfs
     assert (res.rootfs[0] / "etc" / "passwd").exists()
+
+
+def test_tree_lists_entries_under_their_parent(tmp_path: Path) -> None:
+    """Regression: tree() followed os.walk's breadth-first order, so files under a
+    sub-directory were printed below unrelated siblings."""
+    out = tmp_path / "out"
+    (out / "a" / "deep").mkdir(parents=True)
+    (out / "b").mkdir()
+    (out / "a" / "deep" / "x.bin").write_bytes(b"x")
+    (out / "a" / "one.txt").write_text("1")
+    (out / "b" / "two.txt").write_text("2")
+    (out / "top.bin").write_bytes(b"t")
+    (out / ".hwntools").mkdir()
+    (out / ".hwntools" / "unpack.json").write_text("{}")
+    with contextlib.suppress(OSError):  # Windows without symlink rights
+        (out / "b" / "link").symlink_to("two.txt")
+    res = fw.UnpackResult(image=tmp_path / "img", outdir=out, backend="python")
+    lines = res.tree().splitlines()
+    expected = [
+        "a/",
+        "  deep/",
+        "    x.bin",
+        "  one.txt",
+        "b/",
+    ]
+    assert lines[:5] == expected
+    rest = [line for line in lines[5:] if "link" not in line]
+    assert rest == ["  two.txt", "top.bin"]
+    assert not any(".hwntools" in line for line in lines)
+    if (out / "b" / "link").is_symlink():
+        assert "  link -> two.txt" in lines
+    assert res.tree(max_entries=2).splitlines() == ["a/", "  deep/", "..."]
+
+
+def test_unpack_force_redoes_a_previous_unpack(tmp_path: Path) -> None:
+    image = tmp_path / "fw.bin"
+    image.write_bytes(img.full_image())
+    first = fw.unpack(image, backend="python")
+    assert (first.outdir / ".hwntools" / "unpack.json").is_file()
+    stale = first.outdir / "stale.txt"
+    stale.write_text("left over")
+    with pytest.raises(HwnError, match="--force"):
+        fw.unpack(image, backend="python")
+    again = fw.unpack(image, backend="python", force=True)
+    assert not stale.exists()
+    assert len(again.files) == len(first.files)
+    assert (again.outdir / ".hwntools" / "unpack.json").is_file()
+
+
+def test_unpack_force_refuses_unknown_directories(tmp_path: Path) -> None:
+    image = tmp_path / "in" / "fw.bin"
+    image.parent.mkdir()
+    image.write_bytes(img.full_image())
+    precious = tmp_path / "precious"
+    precious.mkdir()
+    (precious / "notes.txt").write_text("keep me")
+    with pytest.raises(HwnError, match="not created by hwntools"):
+        fw.unpack(image, precious, backend="python", force=True)
+    assert (precious / "notes.txt").read_text() == "keep me"
+    a_file = tmp_path / "file.txt"
+    a_file.write_text("x")
+    with pytest.raises(HwnError, match="not a directory"):
+        fw.unpack(image, a_file, backend="python", force=True)
+    # An empty existing directory needs no --force and gets marked.
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    fw.unpack(image, empty, backend="python")
+    assert (empty / ".hwntools" / "unpack.json").is_file()

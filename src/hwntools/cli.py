@@ -86,7 +86,12 @@ def cmd_autobaud(args: argparse.Namespace) -> int:
 
     bauds = [int(b) for b in args.bauds.split(",")] if args.bauds else list(COMMON_BAUDS)
     results = autobaud(
-        args.port, bauds=bauds, sample_time=args.time, probe=None if args.listen else b"\r\n"
+        args.port,
+        bauds=bauds,
+        sample_time=args.time,
+        probe=None if args.listen else b"\r\n",
+        stop_score=None if args.all else 0.95,
+        stop_on_clean=not args.all,
     )
     for r in results[: args.top]:
         print(f"{r.baud:>8}  score {r.score:.3f}  {r.sample[:60]!r}")
@@ -152,7 +157,7 @@ def cmd_sigs(args: argparse.Namespace) -> int:
 def cmd_fw_unpack(args: argparse.Namespace) -> int:
     from .firmware import unpack
 
-    res = unpack(args.image, args.outdir, backend=args.backend)
+    res = unpack(args.image, args.outdir, backend=args.backend, force=args.force)
     if args.json:
         print(json.dumps(res.to_dict(), indent=2))
         return 0
@@ -166,6 +171,8 @@ def cmd_fw_unpack(args: argparse.Namespace) -> int:
     ):
         for p in items:
             print(f"  {label:<8} {p.relative_to(res.outdir)}")
+    for n in res.notes:
+        print(f"info: {n}")
     for w in res.warnings:
         print(f"warning: {w}")
     if args.tree:
@@ -177,7 +184,7 @@ def cmd_fw_analyze(args: argparse.Namespace) -> int:
     from .firmware import analyze
     from .tools._common import severity_rank
 
-    res = analyze(args.image, args.outdir, backend=args.backend, osv=args.osv)
+    res = analyze(args.image, args.outdir, backend=args.backend, osv=args.osv, force=args.force)
     if args.json:
         print(json.dumps(res.to_dict(), indent=2))
     else:
@@ -187,6 +194,9 @@ def cmd_fw_analyze(args: argparse.Namespace) -> int:
         if any(severity_rank(f.severity) >= floor for f in res.findings):
             return 1
     return 0
+
+
+_FORCE_HELP = "replace an earlier hwn unpack in the output directory (other dirs are refused)"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -223,6 +233,9 @@ def build_parser() -> argparse.ArgumentParser:
     ab.add_argument("--time", type=float, default=1.5, help="seconds to sample per rate")
     ab.add_argument("--listen", action="store_true", help="do not send a probe CRLF")
     ab.add_argument("--top", type=int, default=5)
+    ab.add_argument(
+        "--all", action="store_true", help="try every rate instead of stopping at clean output"
+    )
     ab.set_defaults(func=cmd_autobaud)
 
     hd = sub.add_parser("hexdump", help="hexdump a file ('-' for stdin)")
@@ -255,6 +268,7 @@ def build_parser() -> argparse.ArgumentParser:
     fu.add_argument("--backend", choices=backends, default="auto")
     fu.add_argument("--tree", action="store_true", help="print the extracted tree")
     fu.add_argument("--json", action="store_true")
+    fu.add_argument("--force", "-f", action="store_true", help=_FORCE_HELP)
     fu.set_defaults(func=cmd_fw_unpack)
     fa = fwsub.add_parser("analyze", help="unpack, then run fwsift and bootlint")
     fa.add_argument("image")
@@ -262,6 +276,7 @@ def build_parser() -> argparse.ArgumentParser:
     fa.add_argument("--backend", choices=backends, default="auto")
     fa.add_argument("--osv", action="store_true", help="query OSV for known CVEs (network)")
     fa.add_argument("--json", action="store_true")
+    fa.add_argument("--force", "-f", action="store_true", help=_FORCE_HELP)
     fa.add_argument("--limit", type=int, default=40, help="findings shown in the text report")
     fa.add_argument(
         "--fail-on",

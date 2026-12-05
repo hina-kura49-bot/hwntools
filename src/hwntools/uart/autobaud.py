@@ -24,7 +24,14 @@ from ..tubes.tube import Tube
 if TYPE_CHECKING:
     from ..tools.baudhound import UartResult
 
-__all__ = ["COMMON_BAUDS", "BaudResult", "autobaud", "autobaud_from_capture", "score_output"]
+__all__ = [
+    "COMMON_BAUDS",
+    "BaudResult",
+    "autobaud",
+    "autobaud_from_capture",
+    "looks_like_console",
+    "score_output",
+]
 
 #: Rates seen on embedded consoles, most common first.
 COMMON_BAUDS: tuple[int, ...] = (
@@ -87,6 +94,33 @@ def score_output(data: bytes) -> float:
     return round((0.6 * ratio + 0.4 * letter_ratio) * weight + line_bonus + kw_bonus, 4)
 
 
+#: Minimum sample size for :func:`looks_like_console` to trust a capture.
+CLEAN_MIN_BYTES = 12
+#: Share of printable bytes a capture needs to count as clean console text.
+CLEAN_MIN_PRINTABLE = 0.97
+
+
+def looks_like_console(data: bytes) -> bool:
+    """Return ``True`` when *data* is unambiguously clean console text.
+
+    This is the early-stop test of :func:`autobaud`. Unlike :func:`score_output`, whose value
+    depends on the content (digits and punctuation lower it, boot-log words raise it), it only
+    asks whether the bytes decode cleanly: at least :data:`CLEAN_MIN_BYTES` bytes, at least
+    :data:`CLEAN_MIN_PRINTABLE` of them printable ASCII, a line break and a few letters.
+    Output read at a wrong baud rate is dominated by framing garbage (``0x00``, ``0x80``,
+    ``0xf8``...), so a dozen clean bytes in a row practically never happen by accident.
+    """
+    if len(data) < CLEAN_MIN_BYTES:
+        return False
+    printable = sum(1 for b in data if 0x20 <= b < 0x7F or b in (0x09, 0x0A, 0x0D))
+    if printable / len(data) < CLEAN_MIN_PRINTABLE:
+        return False
+    if b"\n" not in data and b"\r" not in data:
+        return False
+    letters = sum(1 for b in data if 0x41 <= b <= 0x5A or 0x61 <= b <= 0x7A)
+    return letters >= 3
+
+
 @dataclass(frozen=True)
 class BaudResult:
     """One tried baud rate: its :func:`score_output` score and the first 256 bytes received."""
@@ -103,13 +137,18 @@ def autobaud(
     probe: bytes | None = b"\r\n",
     opener: Callable[[int], Tube] | None = None,
     stop_score: float | None = 0.95,
+    stop_on_clean: bool = True,
 ) -> list[BaudResult]:
     """Try each baud rate, read for *sample_time* seconds and rank by :func:`score_output`.
 
     *probe* is sent after opening to make an idle console print a prompt (``None`` to stay
     listen-only; power-cycle the target during the scan instead). *opener* lets you supply
     your own tube factory (``baud -> Tube``); by default *port* is opened with pyserial.
-    The scan stops early when a rate reaches *stop_score*.
+    The scan stops early when a rate reaches *stop_score* or, with *stop_on_clean* (the
+    default), as soon as a rate yields output that :func:`looks_like_console` accepts. The
+    second rule matters for short replies such as a bare prompt: their score depends on the
+    text and can stay just under *stop_score* even at the right rate. Pass
+    ``stop_score=None, stop_on_clean=False`` to always try every rate.
     """
     if opener is None:
         if port is None:
@@ -141,6 +180,9 @@ def autobaud(
             log.debug("baud %d: score %.3f (%d bytes)", baud, res.score, len(data))
             results.append(res)
             if stop_score is not None and res.score >= stop_score:
+                break
+            if stop_on_clean and looks_like_console(bytes(data)):
+                log.debug("baud %d: clean console text, stopping early", baud)
                 break
         results.sort(key=lambda r: r.score, reverse=True)
         if results and results[0].score > 0:

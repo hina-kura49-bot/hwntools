@@ -37,7 +37,9 @@ def test_find_tool_not_installed_hint(monkeypatch: pytest.MonkeyPatch, tmp_path:
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setenv("CARGO_HOME", str(tmp_path / "cargo"))
     monkeypatch.delenv("HWNTOOLS_FWSIFT", raising=False)
-    with pytest.raises(ToolNotFoundError, match="cargo install fwsift"):
+    with pytest.raises(
+        ToolNotFoundError, match=r"cargo install --git https://github\.com/reflex-hs/fwsift`"
+    ):
         find_tool("fwsift")
 
 
