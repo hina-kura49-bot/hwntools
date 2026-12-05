@@ -229,3 +229,94 @@ def test_uboot_over_pty_serial(tmp_path: Path) -> None:
         assert u.dump(BASE, 0x300, out=out, chunk=0x100) == MEM[:0x300]
         assert os.path.getsize(out) == 0x300
         io.close()
+
+
+# ---------------------------------------------------------------- waiting (0.4)
+
+
+class SpyTube(SimTube):
+    def __init__(self, device: FakeUBoot, baudrate: int | None = None) -> None:
+        super().__init__(device, timeout=2)
+        self.cleans: list[float] = []
+        if baudrate is not None:
+            self.baudrate = baudrate
+
+    def clean(self, timeout: float = 0.05) -> bytes:
+        self.cleans.append(timeout)
+        return super().clean(timeout)
+
+
+def test_commands_after_a_clean_prompt_do_not_wait() -> None:
+    tube = SpyTube(FakeUBoot(memory=MEM, mem_base=BASE, autoboot_delay=5))
+    ub = UBoot(tube)
+    ub.interrupt(timeout=3)
+    tube.cleans.clear()
+    for _ in range(5):
+        assert ub.version().startswith("U-Boot 2020.04")
+    assert tube.cleans == [0, 0, 0, 0, 0]
+
+
+def test_unexpected_output_after_the_prompt_waits_for_quiet() -> None:
+    dev = FakeUBoot(memory=MEM, mem_base=BASE, autoboot_delay=5)
+    tube = SpyTube(dev)
+    ub = UBoot(tube, settle=0.03)
+    ub.interrupt(timeout=3)
+    ub.version()
+    tube.cleans.clear()
+    dev.emit("[  12.3] async kernel-ish noise\r\n")
+    assert ub.version().startswith("U-Boot")
+    assert tube.cleans == [0, 0.03]
+
+
+def test_always_settle_and_after_timeout() -> None:
+    tube = SpyTube(FakeUBoot(memory=MEM, mem_base=BASE, autoboot_delay=5))
+    ub = UBoot(tube, settle=0.01, always_settle=True)
+    ub.interrupt(timeout=3)
+    tube.cleans.clear()
+    ub.version()
+    ub.version()
+    assert tube.cleans == [0.01, 0.01]
+    ub.always_settle = False
+    tube.cleans.clear()
+    with pytest.raises(HwnTimeoutError):
+        ub.run("boot", timeout=0.2)  # no prompt comes back
+    assert tube.cleans == [0]
+    assert ub._at_prompt is False
+
+
+def test_settle_follows_the_baud_rate() -> None:
+    dev = FakeUBoot(autoboot_delay=5)
+    assert UBoot(SpyTube(dev)).settle == 0.02  # no baud rate known
+    assert UBoot(SpyTube(dev, 115200)).settle == 0.02
+    assert UBoot(SpyTube(dev, 1200)).settle == pytest.approx(20 * 10 / 1200)
+    ub = UBoot(SpyTube(dev, 1200), settle=0.5)
+    assert ub.settle == 0.5
+    ub.settle = None
+    assert ub.settle == pytest.approx(20 * 10 / 1200)
+
+
+def test_md_timeout_grows_on_slow_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[float | None] = []
+
+    def fake_run_raw(self: UBoot, cmd: str, timeout: float | None = None) -> bytes:
+        seen.append(timeout)
+        raise HwnTimeoutError("stop")
+
+    monkeypatch.setattr(UBoot, "run_raw", fake_run_raw)
+    dev = FakeUBoot(autoboot_delay=5)
+    for baud in (115200, 9600):
+        with pytest.raises(HwnTimeoutError):
+            UBoot(SpyTube(dev, baud)).md(0, 0x1000)
+    fast, slow = seen
+    assert fast == pytest.approx(max(5.0, 2.0 + 0x1000 / 400))
+    assert slow == pytest.approx(2.0 + 1.5 * 5 * 0x1000 * 10 / 9600)  # about 34 s
+
+
+def test_prompt_inside_md_ascii_column_is_not_the_end() -> None:
+    blob = (b"U-Boot> => hello => " + b"\x00" * 12) * 8  # prompts in the ASCII column
+    dev = FakeUBoot(memory=blob, mem_base=BASE, autoboot_delay=5)
+    ub = UBoot(SimTube(dev, timeout=2))
+    ub.interrupt(timeout=3)
+    assert ub.prompt == b"=> "
+    assert ub.dump(BASE, len(blob), chunk=0x40) == blob
+    assert dev.md_calls == len(blob) // 0x40  # no retries were needed
