@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
 import subprocess
+import sys
+import sysconfig
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -31,6 +34,36 @@ Severity = Literal["info", "low", "medium", "high", "critical"]
 SEVERITIES: tuple[Severity, ...] = ("info", "low", "medium", "high", "critical")
 
 _REPO = "https://github.com/reflex-hs/{name}"
+
+#: PyPI distributions that ship each tool as a prebuilt binary (``pip install "hwntools[tools]"``).
+PYPI_PACKAGES: dict[str, str] = {
+    "fwsift": "fwsift",
+    "bootlint": "bootlint",
+    "baudhound": "baudhound",
+    "mcpwarden": "hwntools-mcpwarden",  # "mcpwarden" is too close to an existing PyPI project
+}
+
+
+def _script_dirs() -> list[Path]:
+    """Where pip puts executables for this interpreter: the environment, then ``--user``."""
+    dirs: list[Path] = []
+    candidates = [sysconfig.get_path("scripts")]
+    user_scheme = f"{os.name}_user" if os.name == "nt" else "posix_user"
+    if sys.platform == "darwin" and "osx_framework_user" in sysconfig.get_scheme_names():
+        user_scheme = "osx_framework_user"
+    with contextlib.suppress(KeyError):  # unusual Python builds
+        candidates.append(sysconfig.get_path("scripts", user_scheme))
+    for c in candidates:
+        if c and Path(c) not in dirs:
+            dirs.append(Path(c))
+    return dirs
+
+
+def _executable(directory: Path, name: str) -> str | None:
+    for candidate in (directory / name, directory / f"{name}.exe"):
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
 
 
 class ToolError(HwnError):
@@ -115,8 +148,10 @@ class Report:
 def find_tool(name: str) -> str:
     """Locate the *name* binary.
 
-    Order: ``$HWNTOOLS_<NAME>`` (path to the executable), ``PATH``, ``~/.cargo/bin``.
-    Raises :class:`ToolNotFoundError` with an install hint.
+    Order: ``$HWNTOOLS_<NAME>`` (path to the executable), the scripts directory of the running
+    Python environment (where ``pip install "hwntools[tools]"`` puts the prebuilt binaries, also
+    when the environment is not activated, e.g. under pipx), ``PATH``, pip's ``--user``
+    scripts directory, ``~/.cargo/bin``. Raises :class:`ToolNotFoundError` with an install hint.
     """
     override = os.environ.get(f"HWNTOOLS_{name.upper()}")
     if override:
@@ -126,16 +161,20 @@ def find_tool(name: str) -> str:
         if found:
             return found
         raise ToolNotFoundError(f"HWNTOOLS_{name.upper()}={override!r} is not an executable")
-    found = shutil.which(name)
+    env_dir, *user_dirs = _script_dirs()
+    found = _executable(env_dir, name) or shutil.which(name)
     if found:
         return found
     cargo_bin = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")) / "bin"
-    for candidate in (cargo_bin / name, cargo_bin / f"{name}.exe"):
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
+    for directory in (*user_dirs, cargo_bin):
+        found = _executable(directory, name)
+        if found:
+            return found
+    package = PYPI_PACKAGES.get(name, name)
     raise ToolNotFoundError(
-        f"{name} is not installed. Install it with "
-        f"`cargo install --git {_REPO.format(name=name)}` (needs Rust: https://rustup.rs) "
+        f'{name} is not installed. Install it with `pip install "hwntools[tools]"` '
+        f"(or `pip install {package}`), or build it with "
+        f"`cargo install --git {_REPO.format(name=name)}` (needs Rust: https://rustup.rs), "
         f"or set HWNTOOLS_{name.upper()} to its path."
     )
 

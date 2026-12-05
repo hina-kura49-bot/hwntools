@@ -148,7 +148,7 @@ Both tools are separate programs (see
 
 ```text
 Findings: none
-warning: fwsift is not installed. Install it with `cargo install --git https://github.com/reflex-hs/fwsift` (needs Rust: https://rustup.rs) or set HWNTOOLS_FWSIFT to its path.
+warning: fwsift is not installed. Install it with `pip install "hwntools[tools]"` (or `pip install fwsift`), or build it with `cargo install --git https://github.com/reflex-hs/fwsift` (needs Rust: https://rustup.rs), or set HWNTOOLS_FWSIFT to its path.
 ```
 
 `osv=True` (`--osv` on the command line) lets fwsift query [OSV](https://osv.dev/) for known

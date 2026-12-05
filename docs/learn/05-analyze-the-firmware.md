@@ -77,6 +77,7 @@ Reading files by hand does not scale. `hwn fw analyze` unpacks the image and run
 Reflex audit tools on what it found: **fwsift** on root filesystems (passwords, keys,
 services, old components) and **bootlint** on U-Boot environments, device trees and kernel
 configs. They are separate programs written in Rust; install them with
+`pip install "hwntools[tools]"` (prebuilt, no Rust needed) or build them with
 `cargo install --git https://github.com/reflex-hs/fwsift` and
 `cargo install --git https://github.com/reflex-hs/bootlint` (see
 [Installation](../getting-started/installation.md#the-reflex-rust-tools)).
