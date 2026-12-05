@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .context import context
-from .exceptions import HwnError, HwnTimeoutError, ParseError, SafetyError
+from .exceptions import HwnError, HwnTimeoutError, ParseError, ReconnectedError, SafetyError
 from .log import log
 from .parsing import parse_env, parse_md_b
 from .tubes.tube import Tube
@@ -57,6 +57,13 @@ class UBoot:
         prompt: exact prompt bytes (e.g. ``b"=> "``). Detected automatically when omitted.
         prompts: regexes used for detection, see :data:`DEFAULT_PROMPTS`.
         timeout: default command timeout (falls back to ``context.timeout``).
+        settle: how long the line must stay quiet before a command is sent when the console
+            state is uncertain (after a timeout, a reconnect, or unexpected output). Defaults to
+            the time of about 20 characters at the tube's baud rate, at least 20 ms.
+        always_settle: wait for *settle* seconds of quiet before *every* command, like
+            hwntools 0.3 did. Use it for consoles that print asynchronous messages after the
+            prompt. By default a command that ended cleanly at the prompt lets the next one be
+            sent right away.
     """
 
     def __init__(
@@ -65,11 +72,33 @@ class UBoot:
         prompt: bytes | str | None = None,
         prompts: Sequence[bytes] = DEFAULT_PROMPTS,
         timeout: float | None = None,
+        settle: float | None = None,
+        always_settle: bool = False,
     ) -> None:
         self.tube = tube
         self.prompt: bytes | None = prompt.encode() if isinstance(prompt, str) else prompt
         self._prompt_res = [re.compile(p) for p in prompts]
         self.timeout = timeout
+        self._settle = settle
+        self.always_settle = always_settle
+        # True right after output ended at the prompt: nothing more is expected on the line.
+        self._at_prompt = False
+
+    @property
+    def settle(self) -> float:
+        """Quiet time (seconds) used to resynchronise; see the *settle* argument."""
+        if self._settle is not None:
+            return self._settle
+        return max(0.02, 20 * self._char_time())
+
+    @settle.setter
+    def settle(self, value: float | None) -> None:
+        self._settle = value
+
+    def _char_time(self) -> float:
+        """Seconds per character on the line (8N1); 0 when the tube has no baud rate."""
+        baud = getattr(self.tube, "baudrate", None)
+        return 10.0 / baud if isinstance(baud, int) and baud > 0 else 0.0
 
     # ------------------------------------------------------------------ prompt handling
     def _t(self, timeout: float | None) -> float:
@@ -121,7 +150,7 @@ class UBoot:
                     found = self._match_prompt(bytes(seen))
                     if found is not None:
                         # Let the line settle, swallow echoes of our spam, then confirm.
-                        self.tube.clean(0.2)
+                        self.tube.clean(max(0.2, self.settle))
                         prompt = self.sync(found)
                         p.success(f"got prompt {prompt!r}")
                         return prompt
@@ -135,15 +164,17 @@ class UBoot:
         Sends Ctrl-C (which U-Boot answers with a fresh prompt and, unlike an empty line,
         never repeats the previous command) and reads until the output ends in a prompt.
         """
-        self.tube.clean(0.05)
+        self._at_prompt = False
+        self.tube.clean(max(0.05, self.settle))
         self.tube.send(b"\x03")
         deadline = time.monotonic() + timeout
         seen = bytearray()
         while time.monotonic() < deadline:
             seen += self.tube.recv(4096, timeout=0.1)
             found = self._match_prompt(bytes(seen))
-            if found is not None and not self.tube.can_recv(0.05):
+            if found is not None and not self.tube.can_recv(max(0.05, self.settle)):
                 self.prompt = found
+                self._at_prompt = True
                 return found
         if hint is not None:
             self.prompt = hint
@@ -164,12 +195,48 @@ class UBoot:
         if self.prompt is None:
             self.sync()
         assert self.prompt is not None
-        self.tube.clean(0.02)
+        self._drain()
+        self._at_prompt = False
         self.tube.sendline(cmd)
-        data = self.tube.recvuntil(self.prompt, drop=True, timeout=self._t(timeout))
-        if not data:
+        data = self._recv_prompt(self.prompt, self._t(timeout))
+        if data is None:
             raise HwnTimeoutError(f"timeout waiting for prompt after {cmd!r}")
+        self._at_prompt = True
         return self._strip_echo(data, cmd)
+
+    def _drain(self) -> None:
+        """Throw away stale output before a command, waiting only as long as needed.
+
+        After a command that ended cleanly at the prompt nothing more is expected, so whatever
+        has already arrived is dropped without waiting. Otherwise (first command, after a
+        timeout, or when stale bytes do show up) wait until the line is quiet for
+        :attr:`settle` seconds, which is what every command paid for in hwntools 0.3.
+        """
+        if self.always_settle or not self._at_prompt:
+            self.tube.clean(self.settle)
+            return
+        if self.tube.clean(0):
+            log.debug("Unexpected output after the prompt; waiting for the line to settle")
+            self.tube.clean(self.settle)
+
+    def _recv_prompt(self, prompt: bytes, timeout: float) -> bytes | None:
+        """Receive up to a prompt that starts a line; return the output before it.
+
+        A prompt in the middle of a line (``=> `` in the ASCII column of ``md.b`` output while
+        dumping a U-Boot image) is not the end of the output. On timeout the data stays
+        buffered and ``None`` is returned.
+        """
+        end = time.monotonic() + timeout
+        got = bytearray()
+        while True:
+            chunk = self.tube.recvuntil(prompt, timeout=max(0.0, end - time.monotonic()))
+            if not chunk:
+                self.tube.unrecv(bytes(got))
+                return None
+            got += chunk
+            before = got[: -len(prompt)]
+            if not before or before.endswith((b"\n", b"\r")):
+                return bytes(before)
 
     @staticmethod
     def _strip_echo(data: bytes, cmd: str) -> bytes:
@@ -266,7 +333,12 @@ class UBoot:
         """Read *length* bytes at *addr* with a single ``md.b`` command."""
         if length <= 0:
             return b""
-        t = timeout if timeout is not None else max(self._t(None), 2.0 + length / 400)
+        if timeout is not None:
+            t = timeout
+        else:
+            # md.b prints about 5 characters per byte; allow 1.5x the line time plus slack.
+            line_time = 5 * length * self._char_time()
+            t = max(self._t(None), 2.0 + length / 400, 2.0 + 1.5 * line_time)
         out = self.run_raw(f"md.b {addr:x} {length:x}", timeout=t)
         return parse_md_b(out, addr, length)
 
@@ -284,6 +356,11 @@ class UBoot:
         With *out*, data is appended to the file as it arrives; if the file already holds a
         partial dump and *resume* is true, reading continues where it stopped. Each chunk is
         retried up to *retries* times on parse errors or timeouts. Returns the full data.
+
+        If the tube was opened with ``reconnect=True`` and the adapter drops off the bus, the
+        dump waits for it to come back, resynchronises with the prompt and carries on from the
+        last complete chunk. If the port does not come back, the partial file stays on disk
+        and running the same call again resumes it.
         """
         if size < 0 or chunk <= 0:
             raise ValueError("size must be >= 0 and chunk > 0")
@@ -311,7 +388,18 @@ class UBoot:
                 while len(buf) < size:
                     off = len(buf)
                     n = min(chunk, size - off)
-                    data = self._md_retry(addr + off, n, retries)
+                    try:
+                        data = self._md_retry(addr + off, n, retries)
+                    except EOFError:
+                        if path is not None and buf:
+                            log.warn(
+                                "Connection lost at offset %#x; %d bytes are saved in %s. "
+                                "Run the same dump again to resume.",
+                                off,
+                                len(buf),
+                                path,
+                            )
+                        raise
                     buf += data
                     if fh is not None:
                         fh.write(data)
@@ -329,15 +417,39 @@ class UBoot:
                 fh.close()
         return bytes(buf)
 
+    #: Give up on a chunk after this many reconnects in a row without progress.
+    max_reconnects = 10
+
     def _md_retry(self, addr: int, n: int, retries: int) -> bytes:
         last: Exception | None = None
-        for attempt in range(retries + 1):
+        attempt = 0
+        reconnects = 0
+        while attempt <= retries:
             try:
                 return self.md(addr, n)
+            except ReconnectedError as exc:
+                reconnects += 1
+                if reconnects > self.max_reconnects:
+                    raise HwnError(
+                        f"md.b at {addr:#x}: the port reconnected {reconnects - 1} times in a row"
+                    ) from exc
+                log.info("Adapter is back on %s; resuming the dump at %#x", exc.port, addr)
+                self._resync()
+                continue  # a reconnect does not use up a retry
             except (ParseError, HwnTimeoutError) as exc:
                 last = exc
-                log.warn("md.b at %#x failed (%s), retry %d/%d", addr, exc, attempt + 1, retries)
-                self.tube.clean(0.2)
-                with contextlib.suppress(HwnTimeoutError):
-                    self.sync(self.prompt)
+                attempt += 1
+                log.warn("md.b at %#x failed (%s), retry %d/%d", addr, exc, attempt, retries)
+                self._resync()
         raise HwnError(f"md.b at {addr:#x} failed after {retries} retries: {last}")
+
+    def _resync(self) -> None:
+        """Drop half-read output and get back to a clean prompt (best effort)."""
+        self._at_prompt = False
+        try:
+            self.tube.clean(max(0.2, self.settle))
+            with contextlib.suppress(HwnTimeoutError):
+                self.sync(self.prompt)
+        except ReconnectedError:
+            # Lost again while resynchronising: the next md() call starts over.
+            self._at_prompt = False

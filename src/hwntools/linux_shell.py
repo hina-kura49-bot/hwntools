@@ -198,7 +198,9 @@ class LinuxShell:
         a, b = start[:4], start[4:]
         c, d = end[:4], end[4:]
         line = f"echo {a}''{b}; {cmd}; echo \"{c}\"''\"{d}$?\""
-        self.tube.clean(0.02)
+        # The output is framed by unique markers, so stale bytes (the previous prompt) cannot
+        # be mistaken for it: drop what has arrived, without waiting for the line to go quiet.
+        self.tube.clean(0)
         self.tube.sendline(line)
         data = self.tube.recvregex(
             re.compile(re.escape(end).encode() + rb"(\d+)"), timeout=self._t(timeout)
