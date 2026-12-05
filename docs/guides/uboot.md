@@ -56,6 +56,29 @@ raw = ub.run_raw("md.b 0x82000000 0x40")                  # same, as bytes
 Commands must be a single line. The default timeout is the `timeout=` you gave `UBoot`, else
 `context.timeout`.
 
+### How long hwntools waits
+
+A command is finished when its output ends with the prompt at the start of a line (a `=> `
+inside the ASCII column of `md.b` output does not count). Once a command has ended cleanly at
+the prompt, the next one is sent straight away: nothing else is expected on the line, so there
+is nothing to wait for. Only when the state is uncertain (the first command, after a timeout or
+a reconnect, or when stray output does arrive after the prompt) does hwntools wait until the
+line has been quiet for `settle` seconds before sending.
+
+`settle` defaults to the time of about 20 characters at the tube's baud rate, and at least
+20 ms. `md()` also scales its timeout with the baud rate, so a large chunk at 9600 baud does
+not time out. Two knobs for unusual consoles:
+
+```python
+ub = UBoot(io, settle=0.2)            # a slow or bursty line: wait longer for quiet
+ub = UBoot(io, always_settle=True)    # the console prints messages after the prompt:
+                                      # wait for quiet before every command (0.3 behaviour)
+```
+
+On the simulator this makes a 256 KiB dump about ten times faster than in 0.3 and short
+commands about a thousand times faster (`benchmarks/bench_waits.py`). On a real 115200 baud
+UART the line itself is the limit, so the gain is smaller.
+
 ## The environment
 
 ```python
@@ -121,6 +144,17 @@ data = ub.dump(0x82000000, 0x1000000, out="spi.bin", chunk=0x1000)
   resume into a file larger than the requested size. `resume=False` starts over.
 - **Retries.** A chunk that fails to parse or times out (noise on the line, a dropped
   character) is retried up to `retries` times (default 3) after resynchronising the prompt.
+- **Replugs.** Open the port with [`reconnect=True`](serial.md#survive-a-replug-reconnecttrue)
+  and a dump survives the USB adapter dropping off the bus: it waits for the adapter to come
+  back (maybe under a new name), resynchronises with the prompt and carries on from the last
+  complete chunk. A reconnect does not use up a retry. If the adapter does not come back, the
+  partial file stays on disk and running the same dump again resumes it.
+
+  ```python
+  io = serial("usb:0403:6001:A50285BI", 115200, reconnect=True)
+  ub = UBoot(io)
+  ub.dump(0x82000000, 0x1000000, out="spi.bin")
+  ```
 - **Speed.** Each 16 bytes of memory become a line of about 80 characters of `md.b` output,
   so at 115200 baud a dump moves a little over 2 KiB/s and 16 MiB takes about two hours. Copy only the partitions you need when you can (`cat /proc/mtd` in
   Linux or the `bootcmd` offsets tell you where they are).
@@ -135,6 +169,7 @@ in `bootcmd` is usually a safe choice).
 $ hwn uboot env  --port /dev/ttyUSB0 --interrupt --json
 $ hwn uboot dump --port /dev/ttyUSB0 --addr 0x82000000 --size 0x1000000 -o spi.bin
 $ hwn uboot dump --port tcp:10.0.0.5:3001 --addr 0x82000000 --size 0x1000000 -o spi.bin
+$ hwn uboot dump --port usb:A50285BI --reconnect --addr 0x82000000 --size 0x1000000 -o spi.bin
 ```
 
 `hwn uboot dump` resumes like `dump()` does. It only reads memory: it does not copy flash to
