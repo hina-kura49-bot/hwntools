@@ -115,7 +115,7 @@ firmware analysis, util) imports without any extra packages.
 
 | Extra | Pulls in | Needed for |
 |---|---|---|
-| `serial` | `pyserial` | `serial()` / `serialtube`, `hwn uboot ...`, `hwn autobaud` |
+| `serial` | `pyserial` | `serial()` / `serialtube`, `hwn uboot ...`, `hwn autobaud`, `hwn console` on a port |
 | `all` | `pyserial` | everything that is pip-installable and light |
 | `dev` | pytest, ruff, mypy, build, twine, ... | development |
 | `docs` | MkDocs Material, mkdocstrings | building the [documentation site](https://hwntools.reflex-hs.jp) |
@@ -154,6 +154,8 @@ The same from the command line:
 $ hwn uboot env  --port /dev/ttyUSB0 --interrupt --json
 $ hwn uboot dump --port /dev/ttyUSB0 --addr 0x82000000 --size 0x1000000 -o spi.bin
 $ hwn uboot dump --port tcp:10.0.0.5:3001 --addr 0x82000000 --size 0x1000000 -o spi.bin
+$ hwn console /dev/ttyUSB0 -b 115200 --log session.log -t   # interactive, logged; Ctrl-] quits
+$ hwn console --sim                                          # the same against a simulated U-Boot
 ```
 
 ### Read memory over OpenOCD (JTAG/SWD)

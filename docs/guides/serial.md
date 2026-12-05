@@ -94,6 +94,9 @@ connects the tube to your terminal. Received bytes are printed raw, and your loc
 sent as you type them (the terminal stays in cooked mode, so line editing works). Press
 **Ctrl-]** then Enter to leave.
 
+For a full terminal (keys sent one by one, Ctrl-C passed to the target, a session log, BREAK
+and a hex view) use [`hwn console`](console.md) or `hwntools.console.Console(io).run()`.
+
 ## Find the baud rate
 
 !!! info "Experimental"

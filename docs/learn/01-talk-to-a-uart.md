@@ -70,6 +70,13 @@ Even before you type anything, this log is useful:
 - **`Kernel command line: console=ttyS0,115200 ...`**: Linux uses this UART as its console
   too, so whatever Linux prints later (and maybe a login prompt) comes out of the same pins.
 
+!!! tip "On real hardware"
+
+    To just *watch* a console and type into it, you do not need a script:
+    `hwn console /dev/ttyUSB0 -b 115200 --log session.log` opens an interactive terminal
+    and keeps a log of everything the board printed (Ctrl-] quits). Try it now with
+    `hwn console --sim`, and press a key within five seconds to stop the simulated autoboot.
+
 !!! note "Simulator limit"
 
     The simulated board stops after printing the kernel command line. A real one would

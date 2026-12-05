@@ -7,12 +7,16 @@ import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .__about__ import __version__
 from .context import context
 from .exceptions import HwnError
 from .log import log
 from .tubes.tube import Tube
+
+if TYPE_CHECKING:
+    from .sim import FakeUBoot
 
 
 def _int(text: str) -> int:
@@ -96,6 +100,67 @@ def cmd_autobaud(args: argparse.Namespace) -> int:
     for r in results[: args.top]:
         print(f"{r.baud:>8}  score {r.score:.3f}  {r.sample[:60]!r}")
     return 0 if results and results[0].score > 0 else 1
+
+
+def _sim_device() -> FakeUBoot:
+    """The device behind ``hwn console --sim``: a router-like U-Boot with a little flash."""
+    from .sim import FakeUBoot
+
+    header = b"\x27\x05\x19\x56" + b"hwntools simulated router".ljust(60, b"\x00")
+    return FakeUBoot(memory=header + b"\xff" * 0x3C0, autoboot_delay=5.0)
+
+
+def cmd_console(args: argparse.Namespace) -> int:
+    from .console import Console
+
+    port = args.port_opt or args.port
+    if args.sim:
+        if port:
+            raise HwnError("give either a port or --sim, not both")
+        from .sim import SimTube
+
+        tube: Tube = SimTube(_sim_device())
+        label = "simulated U-Boot (--sim)"
+        log.info("Simulated U-Boot: press a key within 5 s to stop autoboot, Ctrl-] to quit")
+    else:
+        if not port:
+            raise HwnError("a port is required (e.g. hwn console /dev/ttyUSB0), or use --sim")
+        baud_text = str(args.baud).lower()
+        if baud_text == "auto":
+            if port.startswith("tcp:"):
+                raise HwnError("-b auto needs a serial port, not tcp:")
+            from .uart.autobaud import autobaud
+
+            results = autobaud(port)
+            if not results or results[0].score <= 0:
+                raise HwnError("autobaud found no output; pass -b explicitly")
+            baud = results[0].baud
+        else:
+            baud = int(baud_text)
+        if port.startswith("tcp:"):
+            args.port = port
+            tube = _open_tube(args)
+            label = port
+        else:
+            from .tubes.serialtube import serialtube
+
+            tube = serialtube(port, baudrate=baud)
+            label = f"{port} @ {baud}"
+        log.info("Connected to %s. Ctrl-] quits, Ctrl-T ? shows the keys", label)
+    if args.log:
+        log.info("Logging received data to %s", args.log)
+    try:
+        return Console(
+            tube,
+            log_path=args.log,
+            timestamps=args.timestamps,
+            echo=args.echo,
+            eol=args.eol,
+            hex_view=args.hex,
+            label=label,
+        ).run()
+    finally:
+        tube.close()
 
 
 def _read_input(path: str) -> bytes:
@@ -226,6 +291,34 @@ def build_parser() -> argparse.ArgumentParser:
     env.add_argument("--json", action="store_true")
     env.add_argument("--interrupt-timeout", type=float, default=60.0)
     env.set_defaults(func=cmd_uboot_env)
+
+    co = sub.add_parser(
+        "console",
+        help="interactive serial console with session logging",
+        description="Interactive serial console. Ctrl-] quits; Ctrl-T then b sends BREAK, "
+        "h toggles the hex view, e toggles local echo, ? lists the keys.",
+    )
+    co.add_argument(
+        "port",
+        nargs="?",
+        default=None,
+        help="serial device, pyserial URL, or tcp:HOST:PORT (ser2net)",
+    )
+    co.add_argument("--port", "-p", dest="port_opt", default=None, help="same as PORT")
+    co.add_argument(
+        "--baud", "-b", default="115200", help="baud rate, or 'auto' to run autobaud first"
+    )
+    co.add_argument("--sim", action="store_true", help="connect to a simulated U-Boot instead")
+    co.add_argument("--log", "-l", default=None, help="append everything received to this file")
+    co.add_argument(
+        "--timestamps", "-t", action="store_true", help="timestamp every line in the log"
+    )
+    co.add_argument("--echo", "-e", action="store_true", help="local echo of typed characters")
+    co.add_argument(
+        "--eol", choices=["cr", "lf", "crlf"], default="cr", help="what Enter sends (default cr)"
+    )
+    co.add_argument("--hex", action="store_true", help="start in hex view")
+    co.set_defaults(func=cmd_console)
 
     ab = sub.add_parser("autobaud", help="guess the baud rate of a live UART")
     ab.add_argument("--port", "-p", required=True)

@@ -160,6 +160,7 @@ nav:
           - Simulator quickstart: getting-started/simulator.md
       - Topics:
           - UART and serial: guides/serial.md
+          - Interactive console: guides/console.md
           - U-Boot: guides/uboot.md
           - Linux shell: guides/linux-shell.md
           - SPI flash: guides/spi-flash.md
@@ -175,6 +176,7 @@ nav:
       - U-Boot: reference/uboot.md
       - Linux shell: reference/linux_shell.md
       - UART: reference/uart.md
+      - Console: reference/console.md
       - OpenOCD: reference/openocd.md
       - SPI flash: reference/spiflash.md
       - Firmware: reference/firmware.md

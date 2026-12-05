@@ -28,6 +28,24 @@ dump ...`. `--timeout` sets `context.timeout`, the default I/O timeout in second
 (`rfc2217://host:port`, `socket://host:port`) or `tcp:HOST:PORT` for a raw TCP console such as
 ser2net. Serial ports need `pip install "hwntools[serial]"`.
 
+## hwn console
+
+An interactive serial console, like `miniterm` or `picocom`, with a session log for your
+report. Keys go to the target one at a time, so **Ctrl-C reaches U-Boot** instead of closing
+the console. See the [console guide](console.md) for the keys and the log format.
+
+```console
+$ hwn console /dev/ttyUSB0 -b 115200 --log session.log --timestamps
+$ hwn console tcp:10.0.0.5:3001 --log session.log      # ser2net
+$ hwn console /dev/ttyUSB0 -b auto                     # run autobaud first
+$ hwn console --sim                                    # a simulated U-Boot, no hardware
+```
+
+**Ctrl-]** quits. **Ctrl-T** then **b** sends BREAK, **h** toggles the hex view, **e** toggles
+local echo, **?** lists the keys.
+
+<!-- hwn-help: console -->
+
 ## hwn uboot env
 
 Print the U-Boot environment, sorted, as `key=value` lines or JSON.
@@ -109,9 +127,38 @@ Extract a firmware image with the best available backend; see
 [Unpack](firmware.md#unpack).
 
 ```console
-$ hwn fw unpack firmware.bin --tree
 $ hwn fw unpack firmware.bin -o out/ --backend python --json
+$ hwn fw unpack firmware.bin --force                  # redo an earlier unpack
+$ hwn -q fw unpack firmware.bin --backend python --tree
+backend: python  outdir: /work/firmware.bin.extracted  files: 13
+  rootfs   00001348.uimage-ramdisk/tar-root
+  kernel   00001140.uimage-kernel/kernel.bin
+  dtb      000015d5.fit.dtb
+  env      00000040.uboot-env.bin
+  kconfig  ikconfig.config
+info: U-Boot env (single, 0x1000 bytes) found at 0x40
+warning: cpio: skipped unsafe member: path traversal in member name '../cpio-escape'
+00001140.uimage-kernel/
+  kernel.bin
+  uimage-name.txt
+00001348.uimage-ramdisk/
+  tar-root/
+    bin/
+      busybox
+      sh -> busybox
+    etc/
+      inittab
+      passwd
+      shadow
+    sbin/
+      init
+  uimage-name.txt
+...
 ```
+
+`info:` lines are plain information; `warning:` lines are problems worth a look (missing
+tools, skipped data). The output directory must be new or empty; `--force` empties it first,
+but only if an earlier `hwn fw unpack` created it.
 
 <!-- hwn-help: fw unpack -->
 
