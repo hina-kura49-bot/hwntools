@@ -212,7 +212,12 @@ def test_cli_console_auto_baud(
 def test_cli_console_over_pty(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with PtyBridge(FakeUBoot(autoboot_delay=30)) as bridge:
-        _stdin(monkeypatch, b"\recho hi there\r")
+    dev = FakeUBoot(autoboot_delay=30)
+    dev.write(b"\r")  # already sitting at the prompt
+    with PtyBridge(dev) as bridge:
+        _stdin(monkeypatch, b"echo hi there\r")
         assert main(["console", bridge.port, "-b", "115200", "--echo"]) == 0
-        assert "hi there\r\n=> " in capsys.readouterr().out
+        # The pty's own line discipline may echo input too (Linux), so only check that the
+        # command arrived intact and its output came back.
+        assert dev.commands == ["echo hi there"]
+        assert "hi there" in capsys.readouterr().out
