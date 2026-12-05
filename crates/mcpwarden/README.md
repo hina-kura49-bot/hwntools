@@ -26,7 +26,23 @@ plus well-known MCP risks such as tool poisoning and supply-chain pulls.
 
 ## Install
 
-Requires Rust 1.88 or newer.
+Prebuilt binaries are published on PyPI for Linux (x86_64 and aarch64, glibc and
+musl), macOS (Apple Silicon and Intel) and Windows (x86_64), so no Rust toolchain is
+needed:
+
+```sh
+pipx install hwntools-mcpwarden        # or: uv tool install hwntools-mcpwarden, or pip install hwntools-mcpwarden
+```
+
+On PyPI the package is called `hwntools-mcpwarden` (the name `mcpwarden` is too close to an
+existing project there); the command it installs is `mcpwarden`.
+
+[hwntools](https://github.com/reflex-hs/hwntools) installs it together with the other
+Reflex tools with `pip install "hwntools[tools]"`.
+
+To build from source with Cargo:
+
+Building from source requires Rust 1.88 or newer.
 
 ```sh
 # latest version from GitHub (works today)
