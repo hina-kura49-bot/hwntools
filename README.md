@@ -129,6 +129,7 @@ pages of the documentation.
 ```console
 pip install hwntools            # core: zero third-party dependencies
 pip install "hwntools[serial]"  # + pyserial for real serial ports
+pip install "hwntools[tools]"   # + prebuilt Rust tools (fwsift, bootlint, ...)
 ```
 
 Python 3.10 or newer. The core (tubes over TCP/processes, U-Boot/Linux helpers, OpenOCD,
@@ -307,10 +308,17 @@ decompression (stream size, ratio, total size, file count, depth) against decomp
 ## Using with the Reflex Rust tools
 
 hwntools can drive four standalone Rust CLIs from Reflex Hardware Security. Each is its own
-project; install the ones you need:
+project, published on PyPI as prebuilt binaries (like ruff and uv), so no Rust is needed:
 
 ```console
-cargo install --git https://github.com/reflex-hs/fwsift      # not on crates.io yet
+pip install "hwntools[tools]"   # fwsift, bootlint, baudhound and mcpwarden
+```
+
+Wheels cover Linux (x86_64/aarch64, glibc and musl), macOS (arm64/x86_64) and Windows
+(x86_64). Elsewhere, build from source with Cargo:
+
+```console
+cargo install --git https://github.com/reflex-hs/fwsift
 cargo install --git https://github.com/reflex-hs/bootlint
 cargo install --git https://github.com/reflex-hs/baudhound
 cargo install --git https://github.com/reflex-hs/mcpwarden
