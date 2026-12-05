@@ -43,3 +43,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --all-targets
       - run: cargo test --all-targets --no-default-features
+
+  package:
+    # The crate as it would be uploaded to crates.io builds on its own
+    # (catches files missing from the package and metadata errors).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo package --locked
