@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Prebuilt binaries on PyPI: `pip install hwntools-mcpwarden` (or `pipx install hwntools-mcpwarden`)
+  installs the `mcpwarden` command without a Rust toolchain. Wheels are built with maturin
+  for Linux x86_64/aarch64 (manylinux and musllinux), macOS arm64/x86_64 and Windows
+  x86_64 by the new `release` workflow, which publishes them to PyPI with Trusted
+  Publishing when a `v*` tag is pushed.
+  The PyPI name is `hwntools-mcpwarden` because `mcpwarden` is too close to an existing project.
+
 ## [0.1.0] - 2026-12-03
 
 ### Added
