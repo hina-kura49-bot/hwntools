@@ -1,5 +1,14 @@
 # Contributing
 
+!!! tip "The full guide"
+    This page is a summary. The complete guide, with the commit conventions and how to add a
+    simulator feature, is
+    [CONTRIBUTING.md](https://github.com/reflex-hs/hwntools/blob/main/CONTRIBUTING.md) on
+    GitHub. Ask questions in [Discussions](https://github.com/reflex-hs/hwntools/discussions),
+    report vulnerabilities privately as described in
+    [SECURITY.md](https://github.com/reflex-hs/hwntools/blob/main/SECURITY.md), and follow the
+    [Code of Conduct](https://github.com/reflex-hs/hwntools/blob/main/CODE_OF_CONDUCT.md).
+
 Bug reports, fixes and new device support are welcome. Please open an
 [issue](https://github.com/reflex-hs/hwntools/issues) first for larger changes, so we can agree
 on the approach before you spend time on it.

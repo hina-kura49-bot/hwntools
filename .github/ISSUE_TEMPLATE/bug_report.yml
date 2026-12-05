@@ -1,0 +1,83 @@
+name: Bug report
+description: Something in hwntools does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. **Security problems in hwntools itself must
+        not be reported here**, see [SECURITY.md](https://github.com/reflex-hs/hwntools/blob/main/SECURITY.md).
+        Please remove passwords, keys, serial numbers and customer names from any output.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: >-
+        A minimal script or `hwn` command. If you can, reproduce it against the simulator
+        (`hwntools.sim.FakeUBoot` / `FakeLinuxShell`) so we can run it without your board.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output and traceback
+      description: Full traceback and relevant console output (secrets removed). `context.log_level = "debug"` helps.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: hwntools version
+      description: Output of `hwn --version`.
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: input
+    id: python
+    attributes:
+      label: Python version
+      placeholder: "3.12.7"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - macOS
+        - Windows
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - tubes / serial
+        - uart / autobaud
+        - console
+        - U-Boot
+        - Linux shell
+        - OpenOCD (JTAG/SWD)
+        - SPI flash (flashrom)
+        - firmware unpack / analyze
+        - Reflex tools (fwsift, bootlint, baudhound, mcpwarden)
+        - simulator
+        - hwn CLI
+        - documentation
+  - type: input
+    id: adapter
+    attributes:
+      label: Adapter and target (if hardware is involved)
+      description: USB-UART / debugger / programmer chip, target SoC or board, U-Boot / OpenOCD / flashrom version.
+      placeholder: "FT232RL 3.3V, MT7621 router, U-Boot 2018.09"

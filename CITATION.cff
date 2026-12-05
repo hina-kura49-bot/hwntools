@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+message: "If you use hwntools in your research or reports, please cite it as below."
+title: "hwntools: pwntools for hardware"
+abstract: >-
+  A Python scripting toolkit for authorized hardware security assessments: UART, U-Boot,
+  Linux shells over serial, JTAG/SWD via OpenOCD, SPI flash via flashrom, and firmware
+  unpacking and triage, with a built-in device simulator.
+type: software
+authors:
+  - name: "Reflex Hardware Security"
+    website: "https://reflex-hs.jp"
+version: 0.3.0
+license: MIT
+repository-code: "https://github.com/reflex-hs/hwntools"
+url: "https://hwntools.reflex-hs.jp"
+keywords:
+  - hardware security
+  - embedded security
+  - IoT security
+  - UART
+  - U-Boot
+  - JTAG
+  - SPI flash
+  - firmware analysis

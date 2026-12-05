@@ -16,6 +16,7 @@
   <a href="https://hwntools.reflex-hs.jp"><img src="https://img.shields.io/badge/docs-hwntools.reflex--hs.jp-5b4ddb" alt="Documentation"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/reflex-hs/hwntools?color=17172b" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/core-zero%20dependencies-17172b" alt="Zero dependencies">
+  <a href="https://github.com/reflex-hs/hwntools/discussions"><img src="https://img.shields.io/github/discussions/reflex-hs/hwntools?color=17172b" alt="GitHub Discussions"></a>
 </p>
 
 <p align="center">
@@ -375,6 +376,15 @@ Optional integration tests: `HWNTOOLS_TEST_BIN_DIRS=<dirs with the Rust binaries
 `HWNTOOLS_TEST_DOCKER=1` (needs the unblob Docker image and `mksquashfs`).
 
 </details>
+
+## Community
+
+- Questions, ideas and scripts to share: [GitHub Discussions](https://github.com/reflex-hs/hwntools/discussions)
+- Want to help? Read [CONTRIBUTING.md](https://github.com/reflex-hs/hwntools/blob/main/CONTRIBUTING.md) and pick a
+  [good first issue](https://github.com/reflex-hs/hwntools/labels/good%20first%20issue).
+  Reports from real hardware are especially welcome.
+- Found a vulnerability in hwntools? Please report it privately, see [SECURITY.md](https://github.com/reflex-hs/hwntools/blob/main/SECURITY.md).
+- Everyone taking part follows the [Code of Conduct](https://github.com/reflex-hs/hwntools/blob/main/CODE_OF_CONDUCT.md).
 
 ## License
 

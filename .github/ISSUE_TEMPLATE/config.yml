@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and ideas (Discussions)
+    url: https://github.com/reflex-hs/hwntools/discussions
+    about: Ask usage questions, share scripts and discuss ideas here.
+  - name: Documentation
+    url: https://hwntools.reflex-hs.jp
+    about: Guides, the Learn tutorials, the API reference and the CLI reference.
+  - name: Report a security vulnerability
+    url: https://github.com/reflex-hs/hwntools/security/advisories/new
+    about: Report security problems in hwntools privately, not as a public issue.

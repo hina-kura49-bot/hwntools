@@ -12,15 +12,18 @@ license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Reflex Hardware Security" }]
 keywords = [
-  "hardware-security", "iot", "embedded", "uart", "u-boot", "jtag",
-  "openocd", "flashrom", "firmware", "pentest", "pwntools",
+  "hardware-security", "hardware-hacking", "iot", "iot-security", "embedded",
+  "embedded-security", "uart", "u-boot", "jtag", "swd", "openocd", "spi-flash",
+  "flashrom", "firmware", "firmware-analysis", "pentest", "pwntools", "ctf",
 ]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Environment :: Console",
   "Intended Audience :: Information Technology",
   "Intended Audience :: Developers",
-  "Operating System :: OS Independent",
+  "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
   "Programming Language :: Python :: 3.10",
@@ -28,6 +31,7 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Topic :: Security",
+  "Topic :: Software Development :: Libraries :: Python Modules",
   "Topic :: System :: Hardware",
   "Topic :: Software Development :: Embedded Systems",
   "Typing :: Typed",
@@ -58,9 +62,11 @@ docs = [
 hwn = "hwntools.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/reflex-hs/hwntools"
+Homepage = "https://hwntools.reflex-hs.jp"
 Documentation = "https://hwntools.reflex-hs.jp"
+Source = "https://github.com/reflex-hs/hwntools"
 Issues = "https://github.com/reflex-hs/hwntools/issues"
+Discussions = "https://github.com/reflex-hs/hwntools/discussions"
 Changelog = "https://github.com/reflex-hs/hwntools/blob/main/CHANGELOG.md"
 
 [tool.hatch.version]

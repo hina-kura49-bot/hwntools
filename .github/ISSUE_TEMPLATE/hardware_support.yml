@@ -1,0 +1,67 @@
+name: Hardware report or support request
+description: Tell us how hwntools worked on a real board, adapter or tool version, or ask for support for one.
+labels: ["hardware-support"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        `uart`, `openocd`, `spiflash` and `tools` are experimental until they are validated on
+        real hardware, so reports like this are very valuable, including "it just worked".
+        Only share output from devices you own or are authorized to test, and remove secrets
+        (passwords, keys, serial numbers, MAC addresses, customer names).
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of report
+      options:
+        - It works (validation report)
+        - It does not work / partially works
+        - Request support for new hardware or a new prompt/vendor variant
+    validations:
+      required: true
+  - type: input
+    id: target
+    attributes:
+      label: Target device
+      description: Board / product, SoC, flash chip if known.
+      placeholder: "TP-Link router, MT7621A, W25Q128"
+    validations:
+      required: true
+  - type: input
+    id: adapter
+    attributes:
+      label: Adapter / debugger / programmer
+      description: Include the chip and logic voltage.
+      placeholder: "CP2102 USB-UART at 3.3 V / J-Link EDU / CH341A"
+    validations:
+      required: true
+  - type: input
+    id: software
+    attributes:
+      label: Target and tool software versions
+      description: U-Boot banner, OpenOCD / flashrom / unblob version, as relevant.
+      placeholder: "U-Boot 2018.09, OpenOCD 0.12.0"
+  - type: input
+    id: version
+    attributes:
+      label: hwntools version and host OS
+      placeholder: "hwntools 0.3.0, Ubuntu 24.04, Python 3.12"
+    validations:
+      required: true
+  - type: textarea
+    id: script
+    attributes:
+      label: What you ran
+      description: The script or `hwn` command.
+      render: python
+  - type: textarea
+    id: output
+    attributes:
+      label: Console output (secrets removed)
+      description: The prompt, banner or tool output that hwntools saw. This is what we need to teach the simulator and parsers about your device.
+      render: text
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Baud rate, stop key, quirks, what you had to change.
