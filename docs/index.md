@@ -15,8 +15,8 @@ hide:
 <p class="hwn-tagline"><b>pwntools for hardware.</b> UART, U-Boot, JTAG, SPI flash and firmware
 triage, scripted from one Python file.</p>
 
-[Get started](getting-started/installation.md){ .md-button .md-button--primary }
-[Try it without hardware](getting-started/simulator.md){ .md-button }
+[Learn hwntools](learn/index.md){ .md-button .md-button--primary }
+[Install](getting-started/installation.md){ .md-button }
 [GitHub](https://github.com/reflex-hs/hwntools){ .md-button }
 
 </div>
@@ -38,7 +38,8 @@ ub.run("sf probe; sf read 0x82000000 0x0 0x1000000")          # flash -> RAM
 ub.dump(0x82000000, 0x1000000, out="flash.bin")               # RAM -> file, resumable md.b dump
 ```
 
-No board on your desk yet? The same calls run against the built-in simulator, in-process and
+No board on your desk yet? The [Learn](learn/index.md) track walks you through a whole
+assessment of a simulated router, and the same calls run against the built-in simulator, in-process and
 without any extra packages:
 
 ```python

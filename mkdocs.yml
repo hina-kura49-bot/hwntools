@@ -19,6 +19,8 @@ docs_dir: docs
 site_dir: site
 exclude_docs: |
   art/LICENSE-ART.md
+  learn/code/__pycache__/
+  learn/__pycache__/
 
 theme:
   name: material
@@ -135,20 +137,38 @@ markdown_extensions:
       emoji_index: !!python/name:material.extensions.emoji.twemoji
       emoji_generator: !!python/name:material.extensions.emoji.to_svg
 
+# Tabs like react.dev: Learn / Guides / API Reference / CLI / Changelog. The home page is
+# reached through the logo and the site name.
+not_in_nav: |
+  /index.md
+
 nav:
-  - Home: index.md
-  - Getting started:
-      - Installation: getting-started/installation.md
-      - Simulator quickstart: getting-started/simulator.md
+  - Learn:
+      - learn/index.md
+      - 0. Before you start: learn/00-before-you-start.md
+      - 1. Talk to a UART: learn/01-talk-to-a-uart.md
+      - 2. Find the baud rate: learn/02-find-the-baud-rate.md
+      - 3. Stop U-Boot: learn/03-stop-u-boot.md
+      - 4. Dump the flash: learn/04-dump-the-flash.md
+      - 5. Analyze the firmware: learn/05-analyze-the-firmware.md
+      - 6. Get a shell: learn/06-get-a-shell.md
+      - 7. SPI flash and JTAG: learn/07-spi-and-jtag.md
+      - 8. Capture the flag: learn/08-capture-the-flag.md
   - Guides:
-      - UART and serial: guides/serial.md
-      - U-Boot: guides/uboot.md
-      - Linux shell: guides/linux-shell.md
-      - SPI flash: guides/spi-flash.md
-      - JTAG / SWD (OpenOCD): guides/openocd.md
-      - Firmware analysis: guides/firmware.md
-      - CLI reference: guides/cli.md
-  - API reference:
+      - Getting started:
+          - Installation: getting-started/installation.md
+          - Simulator quickstart: getting-started/simulator.md
+      - Topics:
+          - UART and serial: guides/serial.md
+          - U-Boot: guides/uboot.md
+          - Linux shell: guides/linux-shell.md
+          - SPI flash: guides/spi-flash.md
+          - JTAG / SWD (OpenOCD): guides/openocd.md
+          - Firmware analysis: guides/firmware.md
+      - Project:
+          - Safety and legal: safety.md
+          - Contributing: contributing.md
+  - API Reference:
       - reference/index.md
       - hwntools: reference/hwntools.md
       - Tubes: reference/tubes.md
@@ -163,6 +183,5 @@ nav:
       - Utilities: reference/util.md
       - Context and logging: reference/context.md
       - Exceptions: reference/exceptions.md
-  - Safety and legal: safety.md
+  - CLI: guides/cli.md
   - Changelog: changelog.md
-  - Contributing: contributing.md

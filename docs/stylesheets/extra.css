@@ -141,3 +141,54 @@
   background-color: var(--rx-primary);
   border-color: var(--rx-primary);
 }
+
+/* Learn track. */
+.hwn-learn-hero {
+  padding: 1rem 1.25rem 0.25rem;
+  border-radius: 1rem;
+  background: linear-gradient(135deg, #ffffff 0%, var(--rx-accent-soft) 100%);
+}
+
+[data-md-color-scheme="slate"] .hwn-learn-hero {
+  background: linear-gradient(135deg, #2f2763 0%, #1d1842 100%);
+}
+
+.hwn-learn-hero img {
+  display: block;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto 0.5rem;
+}
+
+.md-typeset img.hwn-lesson-art {
+  float: right;
+  width: 132px;
+  margin: -0.5rem 0 0.5rem 1rem;
+}
+
+.md-typeset .hwn-lesson-meta {
+  margin: 0 0 1.5rem;
+  padding: 0.6rem 1rem 0.2rem;
+  border-left: 0.25rem solid var(--rx-primary);
+  border-radius: 0.5rem;
+  background: var(--rx-bg-soft);
+}
+
+[data-md-color-scheme="slate"] .md-typeset .hwn-lesson-meta {
+  border-left-color: var(--rx-lavender);
+  background: #1d1842;
+}
+
+.md-typeset .hwn-lesson-meta p {
+  margin: 0.4rem 0;
+}
+
+.md-typeset .hwn-lesson-meta ul {
+  margin-top: 0.2rem;
+}
+
+@media screen and (max-width: 44.9375em) {
+  .md-typeset img.hwn-lesson-art {
+    width: 88px;
+  }
+}
