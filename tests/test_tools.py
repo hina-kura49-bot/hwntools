@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from hwntools import HwnTimeoutError, ToolNotFoundError, context
-from hwntools.tools import ToolError, baudhound, bootlint, find_tool, fwsift, mcpwarden
+from hwntools.tools import ToolError, _common, baudhound, bootlint, find_tool, fwsift, mcpwarden
 from hwntools.tools._common import Finding, Report, severity_rank
 
 from .conftest import posix_only
@@ -37,10 +37,37 @@ def test_find_tool_not_installed_hint(monkeypatch: pytest.MonkeyPatch, tmp_path:
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setenv("CARGO_HOME", str(tmp_path / "cargo"))
     monkeypatch.delenv("HWNTOOLS_FWSIFT", raising=False)
-    with pytest.raises(
-        ToolNotFoundError, match=r"cargo install --git https://github\.com/reflex-hs/fwsift`"
-    ):
+    monkeypatch.setattr(_common, "_script_dirs", lambda: [tmp_path / "venv-bin"])
+    with pytest.raises(ToolNotFoundError) as exc:
         find_tool("fwsift")
+    msg = str(exc.value)
+    assert 'pip install "hwntools[tools]"' in msg
+    assert "cargo install --git https://github.com/reflex-hs/fwsift`" in msg
+    with pytest.raises(ToolNotFoundError, match="pip install hwntools-mcpwarden"):
+        find_tool("mcpwarden")
+
+
+def test_find_tool_prefers_the_pip_installed_binary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``pip install "hwntools[tools]"`` puts binaries next to python, maybe not on PATH."""
+    venv_bin = tmp_path / "venv" / "bin"
+    pip_exe = install_script(venv_bin, "baudhound", FAKE_JSON_TOOL)
+    path_exe = install_script(tmp_path / "elsewhere", "baudhound", FAKE_JSON_TOOL)
+    user_exe = install_script(tmp_path / "user-bin", "bootlint", FAKE_JSON_TOOL)
+    monkeypatch.setenv("PATH", str(path_exe.parent))
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path / "cargo"))
+    monkeypatch.setattr(_common, "_script_dirs", lambda: [venv_bin, user_exe.parent])
+    assert find_tool("baudhound") == str(pip_exe)
+    assert find_tool("bootlint") == str(user_exe)  # pip install --user
+
+
+def test_script_dirs_includes_this_environment() -> None:
+    import sysconfig
+
+    dirs = _common._script_dirs()
+    assert dirs[0] == Path(sysconfig.get_path("scripts"))
+    assert len(dirs) == len(set(dirs))
 
 
 def test_find_tool_env_override_and_cargo_bin(
