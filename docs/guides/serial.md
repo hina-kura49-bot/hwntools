@@ -46,6 +46,59 @@ Other options of `serialtube`:
 - `newline=b"\r"` changes what `sendline()` appends (default `context.newline`, `b"\n"`).
 - `io.set_baudrate(57600)` changes the rate of an open port; `io.send_break()` sends a BREAK.
 
+## Find an adapter by USB identity
+
+USB-serial adapters get whatever name is free when they are plugged in: `/dev/ttyUSB0` today,
+`/dev/ttyUSB1` after a replug, `COM7` on another PC. Select the adapter by its USB vendor ID,
+product ID and serial number instead, and the script keeps working:
+
+```python
+io = serial("usb:0403:6001:A50285BI", 115200)   # FTDI FT232R with this serial number
+io = serial("usb:A50285BI", 115200)             # the serial number alone is enough
+io = serial("usb:10c4:ea60", 115200)            # the only CP210x plugged in
+```
+
+`hwn ports` lists the ports of the machine with the selector for each USB adapter
+(`--json` for scripts); from Python, use `list_ports()` and `find_port()`:
+
+```console
+$ hwn ports --usb
+/dev/ttyUSB0                 usb:0403:6001:A50285BI             FT232R USB UART
+/dev/ttyUSB1                 usb:10c4:ea60:0001                 CP2102 USB to UART Bridge Controller
+```
+
+If several adapters match (two identical CH340s without serial numbers, for example), opening
+fails and lists them rather than picking one.
+
+## Survive a replug: `reconnect=True`
+
+Cheap adapters drop off the bus when a cable is bumped, a hub resets, or the target browns out
+the USB port. With `reconnect=True` the tube waits for **the same adapter** to come back (found
+again by VID/PID/serial number, so a new device name is fine), reopens it with the same
+settings and baud rate, and raises `ReconnectedError` from the read or write that noticed. Bytes
+that were in flight are lost, so the exception tells your script to resynchronise:
+
+```python
+from hwntools import ReconnectedError, serial
+
+io = serial("/dev/ttyUSB0", 115200, reconnect=True, reconnect_timeout=120)
+try:
+    line = io.recvline()
+except ReconnectedError as exc:
+    print(f"adapter came back as {exc.port}")   # resend the last command, re-sync, ...
+```
+
+If the adapter does not come back within `reconnect_timeout` seconds (60 by default), the
+tube raises `EOFError` as for any lost connection. Without a USB identity (ptys, pyserial URLs,
+built-in UARTs) the same path is reopened. [`UBoot.dump()`](uboot.md#dump-memory-and-flash)
+and [`hwn console --reconnect`](console.md#replugging-the-adapter) handle `ReconnectedError`
+for you. The log shows what happened:
+
+```text
+[!] Serial port /dev/ttyUSB0 lost (device reports readiness to read but returned no data ...); waiting up to 60s for 0403:6001 serial A50285BI to come back
+[+] Reconnected after 2.4s: /dev/ttyUSB0 is now /dev/ttyUSB1
+```
+
 ## Consoles over TCP and local programs
 
 ```python

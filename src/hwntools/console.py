@@ -20,6 +20,10 @@ Example::
 
     with serial("/dev/ttyUSB0", 115200) as io:
         Console(io, log_path="session.log", timestamps=True).run()
+
+With a tube opened with ``reconnect=True`` (``hwn console --reconnect``) the console keeps
+running when the USB adapter is unplugged and plugged back in: it shows a notice, writes a
+marker line to the log and carries on with the same adapter, even under a new device name.
 """
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import IO, Any
 
+from .exceptions import ReconnectedError
 from .tubes.tube import Tube
 
 __all__ = ["EOL", "EXIT_KEY", "MENU_KEY", "Console"]
@@ -158,10 +163,23 @@ class Console:
         self._log_write(data)
         self._write_out(self._render(data))
 
+    def on_reconnect(self, exc: ReconnectedError) -> None:
+        """The tube reopened its port: tell the user and mark the log."""
+        text = f"reconnected: {exc.old_port} -> {exc.port}" if exc.old_port else "reconnected"
+        self._status(text)
+        if self._log is not None:
+            prefix = b"" if self._log_bol else b"\n"
+            self._log.write(prefix + f"--- hwn console: {text} at {_now()} ---\n".encode())
+            self._log.flush()
+            self._log_bol = True
+
     def _pump(self) -> None:
         while not self.stop.is_set():
             try:
                 data = self.tube._recv_raw(4096, 0.05)
+            except ReconnectedError as exc:
+                self.on_reconnect(exc)
+                continue
             except (EOFError, OSError):
                 self.closed_by_target = True
                 self.stop.set()
@@ -172,8 +190,12 @@ class Console:
     # ------------------------------------------------------------------ input side
     def _send(self, data: bytes) -> None:
         try:
-            self.tube._send_raw(data)
-        except (EOFError, OSError):
+            try:
+                self.tube._send_raw(data)
+            except ReconnectedError as exc:
+                self.on_reconnect(exc)
+                self.tube._send_raw(data)  # the key was lost with the old port: send it again
+        except (EOFError, OSError, ReconnectedError):
             self.closed_by_target = True
             self.stop.set()
             return

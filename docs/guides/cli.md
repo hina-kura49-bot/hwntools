@@ -23,10 +23,13 @@ dump ...`. `--timeout` sets `context.timeout`, the default I/O timeout in second
 
 ### Ports
 
-`--port` takes a serial device (`/dev/ttyUSB0`, `COM3`), a
+`--port` takes a serial device (`/dev/ttyUSB0`, `COM3`), a USB selector
+(`usb:VID:PID[:SERIAL]` or `usb:SERIAL`, see `hwn ports`), a
 [pyserial URL](https://pyserial.readthedocs.io/en/latest/url_handlers.html)
 (`rfc2217://host:port`, `socket://host:port`) or `tcp:HOST:PORT` for a raw TCP console such as
-ser2net. Serial ports need `pip install "hwntools[serial]"`.
+ser2net. Serial ports need `pip install "hwntools[serial]"`. `hwn console` and
+`hwn uboot dump` take `--reconnect` to survive the USB adapter being replugged (see
+[Survive a replug](serial.md#survive-a-replug-reconnecttrue)).
 
 ## hwn console
 
@@ -72,6 +75,18 @@ appears: start the command, then power-cycle the target. Without it, the console
 sitting at a U-Boot prompt.
 
 <!-- hwn-help: uboot env -->
+
+## hwn ports
+
+List the serial ports of this machine with the USB vendor/product ID and serial number of each
+adapter, and the `usb:` selector that finds it again under any device name.
+
+```console
+$ hwn ports
+$ hwn ports --usb --json
+```
+
+<!-- hwn-help: ports -->
 
 ## hwn uboot dump
 
