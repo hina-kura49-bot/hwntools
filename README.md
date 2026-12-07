@@ -146,7 +146,8 @@ firmware analysis, util) imports without any extra packages.
 
 External programs are optional and used when present: `flashrom`, `openocd` (you run it),
 `unblob` (native or Docker image), `binwalk`, `unsquashfs`, `ubireader_extract_files`,
-`jefferson`, and the Reflex Rust tools (see below).
+`jefferson`, and the Reflex Rust tools
+([how to use them](https://hwntools.reflex-hs.jp/reference/tools/)).
 
 ## Quickstart
 
@@ -306,52 +307,6 @@ the output directory (no `..`, no absolute paths, no writing through symlinks) a
 decompression (stream size, ratio, total size, file count, depth) against decompression bombs.
 
 </details>
-
-## Using with the Reflex Rust tools
-
-hwntools can drive four standalone Rust CLIs from Reflex Hardware Security. Each is its own
-project, published on PyPI as prebuilt binaries (like ruff and uv), so no Rust is needed:
-
-```console
-pip install "hwntools[tools]"   # fwsift, bootlint, baudhound and mcpwarden
-```
-
-Wheels cover Linux (x86_64/aarch64, glibc and musl), macOS (arm64/x86_64) and Windows
-(x86_64). Elsewhere, build from source with Cargo:
-
-```console
-cargo install --git https://github.com/reflex-hs/fwsift
-cargo install --git https://github.com/reflex-hs/bootlint
-cargo install --git https://github.com/reflex-hs/baudhound
-cargo install --git https://github.com/reflex-hs/mcpwarden
-```
-
-| Tool | Python | What it does |
-|---|---|---|
-| [fwsift](https://github.com/reflex-hs/fwsift) | `tools.fwsift.scan(rootfs_or_image, osv=False)` | rootfs triage: credentials, keys, services, components (SBOM), ELF hardening |
-| [bootlint](https://github.com/reflex-hs/bootlint) | `tools.bootlint.audit(paths)` | U-Boot env, FIT/DTB/DTS and kernel config audit |
-| [baudhound](https://github.com/reflex-hs/baudhound) | `tools.baudhound.analyze(capture)` | find the UART, baud rate and framing in a logic-analyzer capture |
-| [mcpwarden](https://github.com/reflex-hs/mcpwarden) | `tools.mcpwarden.scan(paths=, tools=, source=)` | audit MCP server configs and tool metadata on edge-AI devices |
-
-```python
-from hwntools import UBoot, serial
-from hwntools.tools import fwsift, baudhound
-
-rep = fwsift.scan("rootfs/")
-for f in rep.at_least("high"):
-    print(f.severity, f.rule_id, f.path, f.line, f.message)
-
-uart = baudhound.analyze("boot.sr").best.uart      # .baudrate, .framing, .inverted
-env_report = UBoot(serial("/dev/ttyUSB0")).audit_env()   # live U-Boot env -> bootlint
-```
-
-The binaries are located through `$HWNTOOLS_<NAME>` (path to the executable), then `PATH`,
-then `~/.cargo/bin`. Every report exposes normalised `Finding` objects (`rule_id`, `severity`,
-`title`, `message`, `path`, `line`, `location`, `evidence`, and `raw` for the original JSON);
-the full tool output stays available as `report.raw`. "Findings above threshold" exit codes are
-not treated as errors; real tool failures raise `ToolError`. Timeouts come from
-`context.tool_timeout`. `mcpwarden.scan()` refuses to run without explicit inputs, so it never
-scans your own workstation's MCP configs by accident (pass `discover=True` to allow that).
 
 ## Safety
 
