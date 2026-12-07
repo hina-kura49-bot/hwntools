@@ -13,6 +13,8 @@
   <a href="https://pypi.org/project/hwntools/"><img src="https://img.shields.io/pypi/v/hwntools?color=5b4ddb&label=PyPI" alt="PyPI"></a>
   <a href="https://pypi.org/project/hwntools/"><img src="https://img.shields.io/pypi/pyversions/hwntools?color=5b4ddb" alt="Python versions"></a>
   <a href="https://github.com/reflex-hs/hwntools/actions/workflows/ci.yml"><img src="https://github.com/reflex-hs/hwntools/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/reflex-hs/hwntools/actions/workflows/codeql.yml"><img src="https://github.com/reflex-hs/hwntools/actions/workflows/codeql.yml/badge.svg" alt="CodeQL"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/reflex-hs/hwntools"><img src="https://api.scorecard.dev/projects/github.com/reflex-hs/hwntools/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://hwntools.reflex-hs.jp"><img src="https://img.shields.io/badge/docs-hwntools.reflex--hs.jp-5b4ddb" alt="Documentation"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/reflex-hs/hwntools?color=17172b" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/core-zero%20dependencies-17172b" alt="Zero dependencies">
