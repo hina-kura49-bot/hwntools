@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-07
+
 ### Added
 - `pip install "hwntools[tools]"` installs prebuilt binaries of fwsift, bootlint, baudhound and
   mcpwarden from PyPI (wheels for Linux x86_64/aarch64 glibc and musl, macOS arm64/x86_64 and
