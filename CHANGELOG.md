@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- `hexdump()` builds its hex and ASCII columns with `bytes.hex(" ")` and a
+  translate table instead of per-byte f-strings, so large dumps format much
+  faster. Output is unchanged.
+
 ## [0.3.0] - 2026-12-05
 
 ### Added

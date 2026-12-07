@@ -17,6 +17,9 @@ __all__ = [
     "xor",
 ]
 
+# Printable ASCII (0x20-0x7E) maps to itself; every other byte becomes ".".
+_ASCII_TABLE = bytes(b if 0x20 <= b < 0x7F else 0x2E for b in range(256))
+
 
 def hexdump(data: bytes, base: int = 0, width: int = 16, skip_repeats: bool = True) -> str:
     """Return a classic ``xxd``-like hexdump of *data*.
@@ -38,13 +41,18 @@ def hexdump(data: bytes, base: int = 0, width: int = 16, skip_repeats: bool = Tr
             continue
         starred = False
         prev = row
-        hexpart = " ".join(f"{b:02x}" for b in row)
         if width > 8:
             half = width // 2
-            groups = [f"{b:02x}" for b in row]
-            hexpart = " ".join(groups[:half]) + "  " + " ".join(groups[half:])
+            if len(row) > half:
+                hexpart = row[:half].hex(" ") + "  " + row[half:].hex(" ")
+            else:
+                # Keep the two-space group separator, as before, even when the
+                # short last row does not reach the second group.
+                hexpart = row.hex(" ") + "  "
+        else:
+            hexpart = row.hex(" ")
         pad = width * 3 + (1 if width > 8 else 0) - 1
-        text = "".join(chr(b) if 0x20 <= b < 0x7F else "." for b in row)
+        text = row.translate(_ASCII_TABLE).decode("ascii")
         lines.append(f"{base + off:0{addr_width}x}  {hexpart:<{pad}}  |{text}|")
     lines.append(f"{base + len(data):0{addr_width}x}")
     return "\n".join(lines)

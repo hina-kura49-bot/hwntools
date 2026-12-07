@@ -120,6 +120,48 @@ def test_hexdump_format_and_repeats() -> None:
         hexdump(b"", width=0)
 
 
+def test_hexdump_widths_short_row_and_base() -> None:
+    # Short last row: hex column stays padded to the full width.
+    assert hexdump(bytes(range(20))).splitlines() == [
+        "00000000  00 01 02 03 04 05 06 07  08 09 0a 0b 0c 0d 0e 0f  |................|",
+        "00000010  10 11 12 13                                       |....|",
+        "00000014",
+    ]
+    assert hexdump(b"AB\x00", width=1).splitlines() == [
+        "00000000  41  |A|",
+        "00000001  42  |B|",
+        "00000002  00  |.|",
+        "00000003",
+    ]
+    assert hexdump(b"hello world", width=8).splitlines() == [
+        "00000000  68 65 6c 6c 6f 20 77 6f  |hello wo|",
+        "00000008  72 6c 64                 |rld|",
+        "0000000b",
+    ]
+    assert hexdump(b"\x00\xffAB", width=16, base=0x100).splitlines() == [
+        "00000100  00 ff 41 42                                       |..AB|",
+        "00000104",
+    ]
+    wide = hexdump(bytes(range(36)), width=32).splitlines()
+    assert wide[0] == (
+        "00000000  00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f  "
+        "10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  "
+        "|................................|"
+    )
+    assert wide[1].endswith('| !"#|')
+    assert wide[2] == "00000024"
+    # skip_repeats=False prints every repeated row; non-zero base shifts addresses.
+    assert hexdump(b"\x00" * 32, skip_repeats=False).splitlines() == [
+        "00000000  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|",
+        "00000010  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|",
+        "00000020",
+    ]
+    assert hexdump(b"AB", base=0xDEAD).splitlines() == [
+        "0000dead  41 42                                             |AB|",
+        "0000deaf",
+    ]
+
+
 def test_xor() -> None:
     assert xor(b"abc", b"\x01") == b"`cb"
     assert xor(b"ab", b"\x01\x02\x03", cut="min") == b"``"
