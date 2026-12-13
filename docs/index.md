@@ -135,4 +135,6 @@ against real hardware, and their APIs may change in minor releases. See the
 [changelog](changelog.md).
 
 hwntools is built and maintained by [Reflex Hardware Security](https://reflex-hs.jp), a
-hardware security assessment company for robots, drones, edge AI and IoT devices.
+hardware security assessment company for robots, drones, edge AI and IoT devices. We also make
+[Reflex Atlas](https://reflex-hs.jp/en/atlas/), engagement and findings management for hardware
+security teams.
