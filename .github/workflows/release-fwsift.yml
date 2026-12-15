@@ -1,23 +1,26 @@
-name: release
+name: release-fwsift
 
-# Builds the PyPI distributions of fwsift: one wheel per platform with the compiled binary
-# inside (maturin `bindings = "bin"`, like ruff and uv) plus an sdist.
+# Builds the PyPI distributions of fwsift (crates/fwsift): one wheel per platform with the
+# compiled binary inside (maturin `bindings = "bin"`, like ruff and uv) plus an sdist.
 #
 # - Pull requests that touch the packaging build every wheel and smoke-test the native ones.
-# - A version tag (v0.1.0, ...) also publishes everything to PyPI as "fwsift" with Trusted
+# - A tag fwsift-vX.Y.Z also publishes everything to PyPI as "fwsift" with Trusted
 #   Publishing from the "pypi" environment; no API token is stored in the repository.
+#   Plain vX.Y.Z tags belong to the hwntools Python package (release.yml).
 #
-# To release: set `version` in Cargo.toml, date the CHANGELOG.md entry, merge, then
-#   git tag -a vX.Y.Z -m "fwsift X.Y.Z" && git push origin vX.Y.Z
+# To release: set `version` in crates/fwsift/Cargo.toml, date the entry in
+# crates/fwsift/CHANGELOG.md, merge, then
+#   git tag -a fwsift-vX.Y.Z -m "fwsift X.Y.Z" && git push origin fwsift-vX.Y.Z
 on:
   push:
-    tags: ["v*"]
+    tags: ["fwsift-v*"]
   pull_request:
     paths:
-      - pyproject.toml
+      - crates/fwsift/pyproject.toml
+      - crates/fwsift/Cargo.toml
       - Cargo.toml
       - Cargo.lock
-      - .github/workflows/release.yml
+      - .github/workflows/release-fwsift.yml
   workflow_dispatch:
 
 permissions:
@@ -29,12 +32,12 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Tag matches the Cargo.toml version
         run: |
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "fwsift") | .version')
-          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
-            echo "::error::tag ${GITHUB_REF_NAME} does not match Cargo.toml version ${version}"
+          if [ "fwsift-v${version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match crates/fwsift/Cargo.toml version ${version}"
             exit 1
           fi
 
@@ -53,13 +56,14 @@ jobs:
           - { os: macos-latest, target: x86_64-apple-darwin }
           - { os: windows-latest, target: x86_64-pc-windows-msvc, smoke: true }
     steps:
-      - uses: actions/checkout@v7
-      - uses: PyO3/maturin-action@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         env:
           # ring's ARM assembly needs __ARM_ARCH, which the manylinux2014 aarch64 cross
           # compiler does not define.
           CFLAGS_aarch64_unknown_linux_gnu: -D__ARM_ARCH=8
         with:
+          working-directory: crates/fwsift
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux || 'auto' }}
           rust-toolchain: stable
@@ -70,26 +74,27 @@ jobs:
         run: |
           python3 -m venv smoke 2>/dev/null || python -m venv smoke
           bin=smoke/bin; [ -d "$bin" ] || bin=smoke/Scripts
-          "$bin/python" -m pip install --no-index --find-links dist fwsift
+          "$bin/python" -m pip install --no-index --find-links crates/fwsift/dist fwsift
           "$bin/fwsift" --version
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: wheels-${{ matrix.target }}
-          path: dist/*.whl
+          name: fwsift-wheels-${{ matrix.target }}
+          path: crates/fwsift/dist/*.whl
           if-no-files-found: error
 
   sdist:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: PyO3/maturin-action@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
+          working-directory: crates/fwsift
           command: sdist
           args: --out dist
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: sdist
-          path: dist/*.tar.gz
+          name: fwsift-sdist
+          path: crates/fwsift/dist/*.tar.gz
           if-no-files-found: error
 
   publish:
@@ -103,9 +108,10 @@ jobs:
     permissions:
       id-token: write # PyPI Trusted Publishing (OIDC)
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
+          pattern: fwsift-*
           path: dist
           merge-multiple: true
       - run: ls -l dist
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1

@@ -16,3 +16,13 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+
+  # The Rust tools under crates/ share one Cargo.lock at the root.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      rust-dependencies:
+        patterns: ["*"]
+    open-pull-requests-limit: 5
