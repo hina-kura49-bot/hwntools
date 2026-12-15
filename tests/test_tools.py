@@ -38,19 +38,59 @@ def test_find_tool_not_installed_hint(monkeypatch: pytest.MonkeyPatch, tmp_path:
     monkeypatch.setenv("CARGO_HOME", str(tmp_path / "cargo"))
     monkeypatch.delenv("HWNTOOLS_FWSIFT", raising=False)
     monkeypatch.setattr(_common, "_script_dirs", lambda: [tmp_path / "venv-bin"])
+    monkeypatch.setattr(_common, "prebuilt_tools_expected", lambda: True)
     with pytest.raises(ToolNotFoundError) as exc:
         find_tool("fwsift")
     msg = str(exc.value)
-    assert 'pip install "hwntools[tools]"' in msg
-    assert "cargo install --git https://github.com/reflex-hs/fwsift`" in msg
+    assert "normally comes with hwntools" in msg
+    assert "`pip install fwsift`" in msg
+    assert "cargo install --git https://github.com/reflex-hs/hwntools fwsift`" in msg
+    assert "HWNTOOLS_FWSIFT" in msg
     with pytest.raises(ToolNotFoundError, match="pip install hwntools-mcpwarden"):
         find_tool("mcpwarden")
+
+
+def test_find_tool_hint_without_prebuilt_wheels(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Where pip does not install the tools (no wheels), the hint says how to build them."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path / "cargo"))
+    monkeypatch.delenv("HWNTOOLS_BOOTLINT", raising=False)
+    monkeypatch.setattr(_common, "_script_dirs", lambda: [tmp_path / "venv-bin"])
+    monkeypatch.setattr(_common, "prebuilt_tools_expected", lambda: False)
+    with pytest.raises(ToolNotFoundError) as exc:
+        find_tool("bootlint")
+    msg = str(exc.value)
+    assert "only where prebuilt binaries exist" in msg
+    assert 'pip install "hwntools[tools]"' in msg
+    assert "cargo install --git https://github.com/reflex-hs/hwntools bootlint`" in msg
+
+
+@pytest.mark.parametrize(
+    ("plat", "machine", "expected"),
+    [
+        ("linux", "x86_64", True),
+        ("linux", "aarch64", True),
+        ("linux", "armv7l", False),
+        ("darwin", "arm64", True),
+        ("win32", "AMD64", True),
+        ("win32", "ARM64", False),
+        ("freebsd14", "amd64", False),
+    ],
+)
+def test_prebuilt_tools_expected(
+    monkeypatch: pytest.MonkeyPatch, plat: str, machine: str, expected: bool
+) -> None:
+    monkeypatch.setattr(_common.sys, "platform", plat)
+    monkeypatch.setattr(_common.platform, "machine", lambda: machine)
+    assert _common.prebuilt_tools_expected() is expected
 
 
 def test_find_tool_prefers_the_pip_installed_binary(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """``pip install "hwntools[tools]"`` puts binaries next to python, maybe not on PATH."""
+    """``pip install hwntools`` puts the tool binaries next to python, maybe not on PATH."""
     venv_bin = tmp_path / "venv" / "bin"
     pip_exe = install_script(venv_bin, "baudhound", FAKE_JSON_TOOL)
     path_exe = install_script(tmp_path / "elsewhere", "baudhound", FAKE_JSON_TOOL)
@@ -62,6 +102,7 @@ def test_find_tool_prefers_the_pip_installed_binary(
     assert find_tool("bootlint") == str(user_exe)  # pip install --user
 
 
+@pytest.mark.real_script_dirs
 def test_script_dirs_includes_this_environment() -> None:
     import sysconfig
 

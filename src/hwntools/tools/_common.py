@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -33,15 +34,55 @@ __all__ = [
 Severity = Literal["info", "low", "medium", "high", "critical"]
 SEVERITIES: tuple[Severity, ...] = ("info", "low", "medium", "high", "critical")
 
-_REPO = "https://github.com/reflex-hs/{name}"
+#: Where the tools' sources live (a Cargo workspace under ``crates/``).
+_REPO = "https://github.com/reflex-hs/hwntools"
 
-#: PyPI distributions that ship each tool as a prebuilt binary (``pip install "hwntools[tools]"``).
+#: PyPI distributions that ship each tool as a prebuilt binary. They are dependencies of hwntools
+#: on the platforms listed in :data:`PREBUILT_PLATFORMS`.
 PYPI_PACKAGES: dict[str, str] = {
     "fwsift": "fwsift",
     "bootlint": "bootlint",
     "baudhound": "baudhound",
     "mcpwarden": "hwntools-mcpwarden",  # "mcpwarden" is too close to an existing PyPI project
 }
+
+
+#: ``(sys.platform, platform.machine())`` pairs with prebuilt wheels of the tools on PyPI.
+#: Keep in sync with the environment marker on the dependencies in pyproject.toml.
+PREBUILT_PLATFORMS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("linux", "x86_64"),
+        ("linux", "aarch64"),
+        ("darwin", "x86_64"),
+        ("darwin", "arm64"),
+        ("win32", "AMD64"),
+    }
+)
+
+
+def prebuilt_tools_expected() -> bool:
+    """Whether ``pip install hwntools`` installs the Rust tools on this platform."""
+    return (sys.platform, platform.machine()) in PREBUILT_PLATFORMS
+
+
+def _install_hint(name: str) -> str:
+    package = PYPI_PACKAGES.get(name, name)
+    build = (
+        f"`cargo install --git {_REPO} {name}` (needs Rust: https://rustup.rs), "
+        f"or set HWNTOOLS_{name.upper()} to its path."
+    )
+    if prebuilt_tools_expected():
+        return (
+            f"{name} is not installed. It normally comes with hwntools as the `{package}` "
+            f"package: reinstall it with `pip install {package}` (or "
+            f"`pip install --force-reinstall hwntools`), or build it with {build}"
+        )
+    return (
+        f"{name} is not installed. hwntools installs it automatically only where prebuilt "
+        f"binaries exist (Linux x86_64/aarch64, macOS, Windows x86_64). Build it here with "
+        f'`pip install {package}` or `pip install "hwntools[tools]"` (both need Rust), or with '
+        f"{build}"
+    )
 
 
 def _script_dirs() -> list[Path]:
@@ -149,7 +190,7 @@ def find_tool(name: str) -> str:
     """Locate the *name* binary.
 
     Order: ``$HWNTOOLS_<NAME>`` (path to the executable), the scripts directory of the running
-    Python environment (where ``pip install "hwntools[tools]"`` puts the prebuilt binaries, also
+    Python environment (where ``pip install hwntools`` puts the prebuilt binaries, also
     when the environment is not activated, e.g. under pipx), ``PATH``, pip's ``--user``
     scripts directory, ``~/.cargo/bin``. Raises :class:`ToolNotFoundError` with an install hint.
     """
@@ -170,13 +211,7 @@ def find_tool(name: str) -> str:
         found = _executable(directory, name)
         if found:
             return found
-    package = PYPI_PACKAGES.get(name, name)
-    raise ToolNotFoundError(
-        f'{name} is not installed. Install it with `pip install "hwntools[tools]"` '
-        f"(or `pip install {package}`), or build it with "
-        f"`cargo install --git {_REPO.format(name=name)}` (needs Rust: https://rustup.rs), "
-        f"or set HWNTOOLS_{name.upper()} to its path."
-    )
+    raise ToolNotFoundError(_install_hint(name))
 
 
 def run_json(

@@ -1,7 +1,7 @@
 """Wrapper for ``bootlint``: audit U-Boot env, FIT/DTB/DTS and kernel configs.
 
-https://github.com/reflex-hs/bootlint (``pip install bootlint``, or
-``cargo install --git https://github.com/reflex-hs/bootlint``)
+https://github.com/reflex-hs/hwntools/tree/main/crates/bootlint (installed with hwntools as
+``bootlint``, or ``cargo install --git https://github.com/reflex-hs/hwntools bootlint``)
 """
 
 from __future__ import annotations

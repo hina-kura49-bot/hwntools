@@ -3,8 +3,8 @@
 Edge-AI devices increasingly ship MCP (Model Context Protocol) servers; this scans the
 configs and tool descriptions pulled from a device or a project.
 
-https://github.com/reflex-hs/mcpwarden (``pip install hwntools-mcpwarden``, or
-``cargo install --git https://github.com/reflex-hs/mcpwarden``)
+https://github.com/reflex-hs/hwntools/tree/main/crates/mcpwarden (installed with hwntools as
+``hwntools-mcpwarden``, or ``cargo install --git https://github.com/reflex-hs/hwntools mcpwarden``)
 """
 
 from __future__ import annotations
