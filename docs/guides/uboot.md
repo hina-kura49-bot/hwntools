@@ -112,7 +112,7 @@ Then continue on the same tube with [`LinuxShell`](linux-shell.md).
 
 ### Audit the environment
 
-`audit_env()` runs the external [`bootlint`](https://github.com/reflex-hs/bootlint) tool on the
+`audit_env()` runs the external [`bootlint`](https://github.com/reflex-hs/hwntools/tree/main/crates/bootlint) tool on the
 environment (read with `printenv()` unless you pass a dict) and returns a report with
 normalised findings, for example an autoboot that can be stopped without a stop key, a kernel
 booted without signature verification, or `init` replaced with a shell:
@@ -123,7 +123,7 @@ for f in report.findings:
     print(f.severity, f.rule_id, f.message)
 ```
 
-bootlint must be installed; see
+bootlint comes with hwntools on most platforms; see
 [Installation](../getting-started/installation.md#the-reflex-rust-tools).
 
 ## Dump memory and flash

@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- `pip install hwntools` now installs fwsift, bootlint, baudhound and mcpwarden as well (they
+  were only in the `tools` extra). They come as prebuilt binaries from PyPI and are limited to
+  the platforms that have wheels (Linux x86_64/aarch64 with glibc or musl, macOS x86_64/arm64,
+  Windows x86_64), so installing hwntools never needs a Rust toolchain. On other platforms they
+  are skipped as before; `pip install "hwntools[tools]"` still builds them from source there.
+  The `tools` and `all` extras are kept for compatibility.
+- The four Rust tools moved into this repository with their history, as a Cargo workspace under
+  `crates/`. Their CI and wheel releases run from here (`rust.yml`, `release-<tool>.yml`, tags
+  `<tool>-vX.Y.Z`), and issues for all five tools go to the hwntools issue tracker. The old
+  repositories will be archived.
+- The "tool not installed" message says whether the tool should have come with hwntools on this
+  platform, and points `cargo install` at this repository
+  (`cargo install --git https://github.com/reflex-hs/hwntools fwsift`).
+
 ## [0.4.0] - 2026-12-07
 
 ### Added

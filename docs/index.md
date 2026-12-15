@@ -54,12 +54,12 @@ print(ub.printenv()["bootcmd"], ub.dump(0x80000000, 0x1000)[:16].hex())
 ## Install
 
 ```console
-pip install hwntools            # core: zero third-party dependencies
+pip install hwntools            # core + the Reflex Rust tools (prebuilt, no Rust needed)
 pip install "hwntools[serial]"  # + pyserial for real serial ports
 ```
 
-Python 3.10 or newer. See [Installation](getting-started/installation.md) for the optional
-external programs.
+Python 3.10 or newer. The core has zero third-party dependencies. See
+[Installation](getting-started/installation.md) for the optional external programs.
 
 ## What it covers
 

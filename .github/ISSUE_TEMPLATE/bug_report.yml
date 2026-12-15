@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in hwntools does not work as documented.
+description: Something in hwntools or one of its Rust tools does not work as documented.
 labels: ["bug"]
 body:
   - type: markdown
@@ -8,6 +8,19 @@ body:
         Thanks for taking the time to report a bug. **Security problems in hwntools itself must
         not be reported here**, see [SECURITY.md](https://github.com/reflex-hs/hwntools/blob/main/SECURITY.md).
         Please remove passwords, keys, serial numbers and customer names from any output.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Which tool?
+      description: The Rust tools live in this repository under `crates/`.
+      options:
+        - hwntools (Python package or the hwn command)
+        - fwsift
+        - bootlint
+        - baudhound
+        - mcpwarden
+    validations:
+      required: true
   - type: textarea
     id: what-happened
     attributes:

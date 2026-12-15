@@ -49,5 +49,5 @@ Out of scope: vulnerabilities in the devices you test with hwntools (report thos
 device vendor), in third-party tools such as unblob, binwalk, flashrom or OpenOCD (report
 upstream), and findings that need an attacker who already controls your workstation.
 
-Vulnerabilities in the Reflex Rust tools (fwsift, bootlint, baudhound, mcpwarden) can be
-reported the same way in their own repositories.
+The Reflex Rust tools (fwsift, bootlint, baudhound, mcpwarden) live in this repository under
+`crates/`: report vulnerabilities in them here, the same way.

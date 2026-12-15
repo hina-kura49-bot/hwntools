@@ -11,7 +11,8 @@
 
 Bug reports, fixes and new device support are welcome. Please open an
 [issue](https://github.com/reflex-hs/hwntools/issues) first for larger changes, so we can agree
-on the approach before you spend time on it.
+on the approach before you spend time on it. Issues for the Rust tools (fwsift, bootlint,
+baudhound, mcpwarden) go to the same tracker.
 
 Reports from **real hardware** are especially useful: `uart`, `openocd`, `spiflash` and `tools`
 are still experimental because they have only been tested against simulated devices and
@@ -27,6 +28,20 @@ python -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
+## Repository layout
+
+The repository holds the Python package (`src/hwntools/`, `tests/`, `docs/`) and the Reflex
+Rust tools as one Cargo workspace under `crates/` (`fwsift`, `bootlint`, `baudhound`,
+`mcpwarden`), each with its own `Cargo.toml`, README, changelog and licenses (MIT or
+Apache-2.0). Work on the tools needs a Rust toolchain ([rustup](https://rustup.rs)); the Python
+side does not.
+
+```console
+cargo build --workspace
+cargo test --workspace
+cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings
+```
+
 ## Checks
 
 CI runs these on Linux, macOS and Windows with Python 3.10 to 3.13. Run them before you open a
@@ -39,7 +54,8 @@ python -m build && twine check dist/*
 ```
 
 Optional integration tests: set `HWNTOOLS_TEST_BIN_DIRS` to the directories that hold the Rust
-binaries (fwsift, bootlint, baudhound, mcpwarden), and `HWNTOOLS_TEST_DOCKER=1` to run the
+binaries (fwsift, bootlint, baudhound, mcpwarden; `target/debug` after `cargo build
+--workspace`), and `HWNTOOLS_TEST_DOCKER=1` to run the
 unblob Docker tests (needs the unblob Docker image and `mksquashfs`).
 
 Tests must not need hardware. Use the simulator (`hwntools.sim`), the fake OpenOCD server in
@@ -73,6 +89,7 @@ runnable; if one needs hardware, show the simulator version too.
 ## License
 
 By contributing you agree that your contributions are licensed under the project's
-[MIT license](https://github.com/reflex-hs/hwntools/blob/main/LICENSE). The illustrations in
+[MIT license](https://github.com/reflex-hs/hwntools/blob/main/LICENSE), or, for code under
+`crates/`, under MIT or Apache-2.0 as stated in each crate. The illustrations in
 `docs/art/` come from [Reflex Design](https://github.com/reflex-hs/reflex-design) and are
 licensed separately under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
