@@ -27,10 +27,10 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/reflex-hs/bootlint"
-Source = "https://github.com/reflex-hs/bootlint"
-Issues = "https://github.com/reflex-hs/bootlint/issues"
-Changelog = "https://github.com/reflex-hs/bootlint/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/reflex-hs/hwntools/tree/main/crates/bootlint"
+Source = "https://github.com/reflex-hs/hwntools/tree/main/crates/bootlint"
+Issues = "https://github.com/reflex-hs/hwntools/issues"
+Changelog = "https://github.com/reflex-hs/hwntools/blob/main/crates/bootlint/CHANGELOG.md"
 
 [tool.maturin]
 bindings = "bin"

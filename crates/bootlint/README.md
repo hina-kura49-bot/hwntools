@@ -34,13 +34,15 @@ pipx install bootlint        # or: uv tool install bootlint, or pip install boot
 ```
 
 [hwntools](https://github.com/reflex-hs/hwntools) installs it together with the other
-Reflex tools with `pip install "hwntools[tools]"`.
+Reflex tools: `pip install hwntools`. The source lives in the hwntools repository under
+[`crates/bootlint`](https://github.com/reflex-hs/hwntools/tree/main/crates/bootlint); report issues
+at <https://github.com/reflex-hs/hwntools/issues>.
 
 To build from source with Cargo:
 
 ```sh
 # latest version from GitHub (works today)
-cargo install --locked --git https://github.com/reflex-hs/bootlint
+cargo install --locked --git https://github.com/reflex-hs/hwntools bootlint
 
 # from crates.io (once published)
 cargo install --locked bootlint
