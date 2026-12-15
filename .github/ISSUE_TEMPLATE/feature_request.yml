@@ -7,6 +7,19 @@ body:
       value: |
         For open-ended ideas, [Discussions](https://github.com/reflex-hs/hwntools/discussions/categories/ideas)
         may be a better place to start.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Which tool?
+      description: The Rust tools live in this repository under `crates/`.
+      options:
+        - hwntools (Python package or the hwn command)
+        - fwsift
+        - bootlint
+        - baudhound
+        - mcpwarden
+    validations:
+      required: true
   - type: textarea
     id: problem
     attributes:

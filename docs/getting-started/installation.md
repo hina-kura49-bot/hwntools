@@ -4,28 +4,30 @@ hwntools needs **Python 3.10 or newer** and runs on Linux, macOS and Windows (th
 pseudo-terminal simulator, `PtyBridge`, is POSIX only).
 
 ```console
-pip install hwntools            # core: zero third-party dependencies
+pip install hwntools            # core + prebuilt fwsift, bootlint, baudhound, mcpwarden
 pip install "hwntools[serial]"  # + pyserial for real serial ports
-pip install "hwntools[tools]"   # + prebuilt fwsift, bootlint, baudhound, mcpwarden (no Rust)
 ```
 
 The core (tubes over TCP and processes, the U-Boot and Linux shell helpers, the OpenOCD
-client, firmware analysis and the utilities) imports without any extra packages. Installing
-the package also puts the [`hwn` command](../guides/cli.md) on your `PATH`.
+client, firmware analysis and the utilities) is pure Python with zero third-party
+dependencies. `pip install hwntools` also installs the [Reflex Rust
+tools](#the-reflex-rust-tools) as prebuilt binaries where they exist, and puts the
+[`hwn` command](../guides/cli.md) on your `PATH`.
 
 ## Extras
 
 | Extra | Pulls in | Needed for |
 |---|---|---|
 | `serial` | `pyserial` | `serial()` / `serialtube`, `hwn uboot ...`, `hwn autobaud`, `hwn ports`, `PtyBridge` |
-| `tools` | `fwsift`, `bootlint`, `baudhound`, `hwntools-mcpwarden` | prebuilt binaries of the [Reflex Rust tools](#the-reflex-rust-tools) |
+| `tools` | `fwsift`, `bootlint`, `baudhound`, `hwntools-mcpwarden` | the [Reflex Rust tools](#the-reflex-rust-tools) on every platform, built from source where there are no prebuilt binaries (kept for compatibility; a plain install already has them elsewhere) |
 | `all` | `pyserial` and the `tools` extra | everything that is pip-installable |
 | `dev` | pytest, ruff, mypy, build, twine, ... | development (see [Contributing](../contributing.md)) |
 | `docs` | MkDocs Material, mkdocstrings | building this documentation site |
 
 ## Optional external programs
 
-hwntools never installs or downloads these for you. They are used when present:
+hwntools never installs or downloads these for you (apart from the Reflex Rust tools, see
+below). They are used when present:
 
 | Program | Used by |
 |---|---|
@@ -38,13 +40,15 @@ hwntools never installs or downloads these for you. They are used when present:
 
 ### The Reflex Rust tools
 
-`fwsift`, `bootlint`, `baudhound` and `mcpwarden` are standalone Rust command-line tools from
-Reflex Hardware Security. They are published on PyPI as wheels that contain the compiled
-binary (the same approach as ruff and uv), so no Rust toolchain is needed:
+`fwsift`, `bootlint`, `baudhound` and `mcpwarden` are Rust command-line tools from Reflex
+Hardware Security. Their source lives in the hwntools repository under
+[`crates/`](https://github.com/reflex-hs/hwntools/tree/main/crates), and each is published on
+PyPI as wheels that contain the compiled binary (the same approach as ruff and uv). They are
+dependencies of hwntools, so `pip install hwntools` installs all four without a Rust toolchain.
+They also work on their own:
 
 ```console
-pip install "hwntools[tools]"   # all four
-pip install fwsift bootlint      # or only the ones you need
+pipx install fwsift              # one tool as a standalone command
 ```
 
 | Tool | PyPI package | Binary |
@@ -54,15 +58,25 @@ pip install fwsift bootlint      # or only the ones you need
 | baudhound | [`baudhound`](https://pypi.org/project/baudhound/) | `baudhound` |
 | mcpwarden | [`hwntools-mcpwarden`](https://pypi.org/project/hwntools-mcpwarden/) | `mcpwarden` |
 
-Wheels are built for Linux (x86_64 and aarch64, glibc and musl), macOS (Apple Silicon and
-Intel) and Windows (x86_64). On other platforms, or to build from source, use Cargo:
+Wheels are built for Linux (x86_64 and aarch64, glibc 2.17+ and musl), macOS (Apple Silicon
+and Intel) and Windows (x86_64). hwntools only depends on the tools on those platforms, so that
+installing it never needs Rust. Elsewhere (for example 32-bit ARM, Windows on ARM or FreeBSD)
+the tools are skipped and hwntools works without them; build them from source with a
+[Rust toolchain](https://rustup.rs) (1.88 or newer):
 
 ```console
-cargo install --git https://github.com/reflex-hs/fwsift
-cargo install --git https://github.com/reflex-hs/bootlint
-cargo install --git https://github.com/reflex-hs/baudhound
-cargo install --git https://github.com/reflex-hs/mcpwarden
+pip install "hwntools[tools]"    # builds the four tools from their source distributions
+# or with Cargo:
+cargo install --locked --git https://github.com/reflex-hs/hwntools fwsift
+cargo install --locked --git https://github.com/reflex-hs/hwntools bootlint
+cargo install --locked --git https://github.com/reflex-hs/hwntools baudhound
+cargo install --locked --git https://github.com/reflex-hs/hwntools mcpwarden
 ```
+
+If pip still tries to build a tool from source on your machine (for example a 32-bit Python on
+a 64-bit ARM Linux kernel reports `aarch64` but cannot use the aarch64 wheels), install hwntools
+without its dependencies: `pip install --no-deps hwntools` (add `pyserial` yourself if you need
+serial ports).
 
 hwntools finds each binary through `$HWNTOOLS_<NAME>` (for example `HWNTOOLS_FWSIFT`, the path
 to the executable), then the scripts directory of the Python environment hwntools runs in

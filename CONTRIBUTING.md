@@ -4,8 +4,10 @@ Thanks for helping make hardware assessments easier to script. Bug reports, fixe
 simulator improvements and reports from real hardware are all welcome.
 
 - Questions and ideas: [GitHub Discussions](https://github.com/reflex-hs/hwntools/discussions)
-- Bugs and concrete feature requests: [issues](https://github.com/reflex-hs/hwntools/issues/new/choose)
-- Security problems in hwntools itself: **do not open a public issue**, see [SECURITY.md](SECURITY.md)
+- Bugs and concrete feature requests: [issues](https://github.com/reflex-hs/hwntools/issues/new/choose),
+  also for fwsift, bootlint, baudhound and mcpwarden (they live in this repository now; mention
+  the tool in the title, for example `fwsift: ...`)
+- Security problems in hwntools or the Rust tools: **do not open a public issue**, see [SECURITY.md](SECURITY.md)
 
 By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
@@ -23,9 +25,30 @@ the [hardware report template](https://github.com/reflex-hs/hwntools/issues/new?
 asks for what we need: the board, adapter, U-Boot / OpenOCD / flashrom version, and the console
 output **with secrets removed**. Only share output from devices you own or are allowed to test.
 
+## Repository layout
+
+```text
+src/hwntools/        the Python package (hatchling, pyproject.toml at the root)
+tests/               Python tests (pytest)
+docs/, mkdocs.yml    the documentation site
+examples/, benchmarks/
+crates/              the Rust tools, one Cargo workspace (Cargo.toml and Cargo.lock at the root)
+  fwsift/            firmware rootfs / image triage
+  bootlint/          U-Boot env, FIT/DTB and kernel config audit
+  baudhound/         UART detection in logic-analyzer captures
+  mcpwarden/         MCP config and tool metadata audit
+.github/workflows/   ci.yml (Python), rust.yml (Rust), release.yml (hwntools),
+                     release-<tool>.yml (wheels of each Rust tool)
+```
+
+Each crate keeps its own `Cargo.toml`, `pyproject.toml` (maturin, for its PyPI wheels),
+`README.md`, `CHANGELOG.md` and licenses (MIT or Apache-2.0). They were separate repositories
+until they moved here with their history.
+
 ## Development setup
 
-hwntools needs Python 3.10 or newer and has no third-party runtime dependencies.
+hwntools needs Python 3.10 or newer. Its core has no third-party runtime dependencies; the only
+dependencies are the four Rust tools from `crates/`, installed from PyPI as prebuilt wheels.
 
 With [uv](https://docs.astral.sh/uv/):
 
@@ -46,7 +69,34 @@ pip install -e ".[dev,docs]"
 ```
 
 You do not need any hardware, and you do not need the external programs (`flashrom`,
-`openocd`, `unblob`, the Reflex Rust tools) to run the test suite.
+`openocd`, `unblob`) or a Rust toolchain to run the Python test suite. The tests use fake tools
+and hide the real Rust binaries that `pip install -e .` puts next to python (see
+`tests/conftest.py`).
+
+## Working on the Rust tools
+
+You need a Rust toolchain ([rustup](https://rustup.rs)); the crates need Rust 1.88 or newer
+(baudhound 1.89). From the repository root:
+
+```console
+cargo build --workspace
+cargo test --workspace
+cargo test -p fwsift --no-default-features    # fwsift without its optional network code
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+`cargo build -p bootlint`, `cargo test -p bootlint` and so on work on one tool. To try your
+build through the Python wrappers, point hwntools at it, either one tool at a time
+(`HWNTOOLS_FWSIFT=target/debug/fwsift`) or all of them for the integration test:
+
+```console
+HWNTOOLS_TEST_BIN_DIRS=$PWD/target/debug pytest tests/test_tools.py -k real_tools
+```
+
+The `[profile.release]` settings and `Cargo.lock` are shared at the workspace root. If you
+change a tool's JSON output, update the wrapper in `src/hwntools/tools/` and the recorded
+output in `tests/data/tools/` in the same pull request.
 
 ## Tests
 
@@ -147,9 +197,11 @@ possible, so it is a great place to contribute. The fakes model what matters for
   `Add sf probe to FakeUBoot` or `Fix autobaud early stop on short replies`. Explain the *why*
   in the body when it is not obvious.
 - Add a line to `CHANGELOG.md` under the "Unreleased" heading (Added / Changed / Fixed /
-  Removed), following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+  Removed), following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Changes to a
+  Rust tool go into that crate's `CHANGELOG.md` (`crates/<tool>/CHANGELOG.md`).
 - Make sure `pytest`, `ruff check`, `ruff format --check`, `mypy` and, for doc changes,
-  `mkdocs build --strict` pass locally. The pull request template has a checklist.
+  `mkdocs build --strict` pass locally; for Rust changes, the `cargo` commands above. The pull
+  request template has a checklist.
 - First-time contributors' CI runs need a maintainer's approval; that is a GitHub default,
   not a judgement on your change.
 
@@ -159,6 +211,7 @@ Maintainers review pull requests, usually within a few days. Releases are descri
 ## License
 
 By contributing you agree that your contributions are licensed under the project's
-[MIT license](LICENSE). The illustrations in `docs/art/` come from
+[MIT license](LICENSE), or, for code under `crates/`, under MIT or Apache-2.0 as stated in each
+crate. The illustrations in `docs/art/` come from
 [Reflex Design](https://github.com/reflex-hs/reflex-design) and are licensed separately under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

@@ -17,7 +17,7 @@
   <a href="https://scorecard.dev/viewer/?uri=github.com/reflex-hs/hwntools"><img src="https://api.scorecard.dev/projects/github.com/reflex-hs/hwntools/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://hwntools.reflex-hs.jp"><img src="https://img.shields.io/badge/docs-hwntools.reflex--hs.jp-5b4ddb" alt="Documentation"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/reflex-hs/hwntools?color=17172b" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/core-zero%20dependencies-17172b" alt="Zero dependencies">
+  <img src="https://img.shields.io/badge/core-zero%20third--party%20dependencies-17172b" alt="Zero third-party dependencies">
   <a href="https://github.com/reflex-hs/hwntools/discussions"><img src="https://img.shields.io/github/discussions/reflex-hs/hwntools?color=17172b" alt="GitHub Discussions"></a>
 </p>
 
@@ -129,18 +129,23 @@ pages of the documentation.
 ## Install
 
 ```console
-pip install hwntools            # core: zero third-party dependencies
+pip install hwntools            # core + the Reflex Rust tools (fwsift, bootlint, ...)
 pip install "hwntools[serial]"  # + pyserial for real serial ports
-pip install "hwntools[tools]"   # + prebuilt Rust tools (fwsift, bootlint, ...)
 ```
 
 Python 3.10 or newer. The core (tubes over TCP/processes, U-Boot/Linux helpers, OpenOCD,
-firmware analysis, util) imports without any extra packages.
+firmware analysis, util) is pure Python with zero third-party dependencies. `pip install
+hwntools` also installs the four Reflex Rust tools that live in this repository (fwsift,
+bootlint, baudhound, mcpwarden) as prebuilt binaries on Linux (x86_64/aarch64, glibc and
+musl), macOS and Windows x86_64, no Rust toolchain needed. On other platforms they are skipped;
+build them with `pip install "hwntools[tools]"` (needs Rust) or see the
+[installation guide](https://hwntools.reflex-hs.jp/getting-started/installation/).
 
 | Extra | Pulls in | Needed for |
 |---|---|---|
 | `serial` | `pyserial` | `serial()` / `serialtube`, `hwn uboot ...`, `hwn autobaud`, `hwn console` on a port |
-| `all` | `pyserial` | everything that is pip-installable and light |
+| `tools` | the Rust tools, without the platform limit | building them from source where no prebuilt binaries exist (kept for compatibility) |
+| `all` | `pyserial` and the `tools` extra | everything that is pip-installable |
 | `dev` | pytest, ruff, mypy, build, twine, ... | development |
 | `docs` | MkDocs Material, mkdocstrings | building the [documentation site](https://hwntools.reflex-hs.jp) |
 
@@ -357,14 +362,29 @@ ruff check src tests examples && ruff format --check src tests examples && mypy
 python -m build && twine check dist/*
 ```
 
-Optional integration tests: `HWNTOOLS_TEST_BIN_DIRS=<dirs with the Rust binaries>` and
-`HWNTOOLS_TEST_DOCKER=1` (needs the unblob Docker image and `mksquashfs`).
+Optional integration tests: `HWNTOOLS_TEST_BIN_DIRS=<dirs with the Rust binaries>` (for
+example `target/debug` after `cargo build --workspace`) and `HWNTOOLS_TEST_DOCKER=1` (needs the
+unblob Docker image and `mksquashfs`).
+
+The repository is a monorepo: the Python package in `src/hwntools/`, and the Rust tools as a
+Cargo workspace under `crates/` (`fwsift`, `bootlint`, `baudhound`, `mcpwarden`):
+
+```console
+cargo build --workspace
+cargo test --workspace
+cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings
+```
+
+See [CONTRIBUTING.md](https://github.com/reflex-hs/hwntools/blob/main/CONTRIBUTING.md) and
+[RELEASING.md](https://github.com/reflex-hs/hwntools/blob/main/RELEASING.md) for details.
 
 </details>
 
 ## Community
 
 - Questions, ideas and scripts to share: [GitHub Discussions](https://github.com/reflex-hs/hwntools/discussions)
+- Bugs and feature requests for hwntools and for fwsift, bootlint, baudhound and mcpwarden all
+  go to the [hwntools issue tracker](https://github.com/reflex-hs/hwntools/issues).
 - Want to help? Read [CONTRIBUTING.md](https://github.com/reflex-hs/hwntools/blob/main/CONTRIBUTING.md) and pick a
   [good first issue](https://github.com/reflex-hs/hwntools/labels/good%20first%20issue).
   Reports from real hardware are especially welcome.
@@ -373,7 +393,9 @@ Optional integration tests: `HWNTOOLS_TEST_BIN_DIRS=<dirs with the Rust binaries
 
 ## License
 
-The code is MIT licensed. Copyright (c) 2026 Reflex Hardware Security.
+The Python package is MIT licensed. Copyright (c) 2026 Reflex Hardware Security. The Rust
+tools under [`crates/`](crates/) are dual licensed under MIT or Apache-2.0, see the license
+files in each crate.
 
 The illustrations in [`docs/art/`](docs/art/) are not covered by the MIT license: they come from
 [Reflex Design](https://github.com/reflex-hs/reflex-design) by Reflex Hardware Security and are licensed under

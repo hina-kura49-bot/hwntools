@@ -124,9 +124,9 @@ warning: cpio: skipped unsafe member: path traversal in member name '../cpio-esc
 
 `analyze()` unpacks the image and then runs:
 
-- [**fwsift**](https://github.com/reflex-hs/fwsift) on every root filesystem: credentials, keys,
+- [**fwsift**](https://github.com/reflex-hs/hwntools/tree/main/crates/fwsift) on every root filesystem: credentials, keys,
   services started at boot, components (SBOM) and ELF hardening;
-- [**bootlint**](https://github.com/reflex-hs/bootlint) on device trees and FIT images, U-Boot
+- [**bootlint**](https://github.com/reflex-hs/hwntools/tree/main/crates/bootlint) on device trees and FIT images, U-Boot
   environments and kernel configs.
 
 ```python
@@ -142,13 +142,15 @@ Every finding is a normalised `Finding` (`tool`, `rule_id`, `severity`, `title`,
 `path`, `line`, `offset`, `location`, `evidence`, plus `raw` with the tool's original JSON).
 Severities are `info < low < medium < high < critical`.
 
-Both tools are separate programs (see
+Both tools are separate programs that `pip install hwntools` installs as prebuilt binaries on
+Linux, macOS and Windows x86_64 (see
 [Installation](../getting-started/installation.md#the-reflex-rust-tools)). When one is missing,
-`analyze()` still returns the unpack result and adds a warning:
+`analyze()` still returns the unpack result and adds a warning, for example on a platform
+without prebuilt binaries:
 
 ```text
 Findings: none
-warning: fwsift is not installed. Install it with `pip install "hwntools[tools]"` (or `pip install fwsift`), or build it with `cargo install --git https://github.com/reflex-hs/fwsift` (needs Rust: https://rustup.rs), or set HWNTOOLS_FWSIFT to its path.
+warning: fwsift is not installed. hwntools installs it automatically only where prebuilt binaries exist (Linux x86_64/aarch64, macOS, Windows x86_64). Build it here with `pip install fwsift` or `pip install "hwntools[tools]"` (both need Rust), or with `cargo install --git https://github.com/reflex-hs/hwntools fwsift` (needs Rust: https://rustup.rs), or set HWNTOOLS_FWSIFT to its path.
 ```
 
 `osv=True` (`--osv` on the command line) lets fwsift query [OSV](https://osv.dev/) for known

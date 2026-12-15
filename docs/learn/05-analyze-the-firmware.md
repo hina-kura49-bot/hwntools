@@ -76,10 +76,9 @@ not have seen this from `printenv` alone.
 Reading files by hand does not scale. `hwn fw analyze` unpacks the image and runs two
 Reflex audit tools on what it found: **fwsift** on root filesystems (passwords, keys,
 services, old components) and **bootlint** on U-Boot environments, device trees and kernel
-configs. They are separate programs written in Rust; install them with
-`pip install "hwntools[tools]"` (prebuilt, no Rust needed) or build them with
-`cargo install --git https://github.com/reflex-hs/fwsift` and
-`cargo install --git https://github.com/reflex-hs/bootlint` (see
+configs. They are separate programs written in Rust that `pip install hwntools` installs as
+prebuilt binaries on Linux, macOS and Windows x86_64, so they are most likely there already
+(on other platforms, see
 [Installation](../getting-started/installation.md#the-reflex-rust-tools)).
 
 ```console
