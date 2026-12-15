@@ -36,11 +36,24 @@ classifiers = [
   "Topic :: Software Development :: Embedded Systems",
   "Typing :: Typed",
 ]
-dependencies = []
+# The Rust tools from crates/ (fwsift, bootlint, baudhound, mcpwarden), installed as prebuilt
+# binaries from their own PyPI wheels. The marker limits them to the platforms those wheels are
+# built for (Linux x86_64/aarch64 with glibc or musl, macOS x86_64/arm64, Windows x86_64):
+# elsewhere pip would fall back to the sdist and fail without a Rust toolchain, taking the whole
+# hwntools install down with it. Keep it in sync with the wheel matrix in
+# .github/workflows/release-*.yml and with _common.prebuilt_tools_expected().
+dependencies = [
+  "fwsift>=0.1.0; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'x86_64' or platform_machine == 'arm64')) or (sys_platform == 'win32' and platform_machine == 'AMD64')",
+  "bootlint>=0.1.0; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'x86_64' or platform_machine == 'arm64')) or (sys_platform == 'win32' and platform_machine == 'AMD64')",
+  "baudhound>=0.1.0; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'x86_64' or platform_machine == 'arm64')) or (sys_platform == 'win32' and platform_machine == 'AMD64')",
+  "hwntools-mcpwarden>=0.1.0; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'x86_64' or platform_machine == 'arm64')) or (sys_platform == 'win32' and platform_machine == 'AMD64')",
+]
 
 [project.optional-dependencies]
 serial = ["pyserial>=3.5"]
-# Prebuilt binaries of the Rust tools (fwsift, bootlint, baudhound, mcpwarden): no Rust needed.
+# Kept for compatibility: the Rust tools are regular dependencies now. Without the platform
+# marker, so `pip install "hwntools[tools]"` still builds them from source (needs Rust) on
+# platforms that have no prebuilt wheels.
 tools = ["fwsift>=0.1.0", "bootlint>=0.1.0", "baudhound>=0.1.0", "hwntools-mcpwarden>=0.1.0"]
 all = ["pyserial>=3.5", "hwntools[tools]"]
 dev = [
@@ -121,6 +134,7 @@ addopts = "-ra"
 timeout = 60
 markers = [
   "posix: test needs a POSIX system (pty, /bin/sh)",
+  "real_script_dirs: let find_tool() see the real scripts directories (see tests/conftest.py)",
 ]
 
 [tool.coverage.run]
