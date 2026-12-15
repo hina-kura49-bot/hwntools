@@ -1,0 +1,18 @@
+# Cargo workspace for the Rust tools that ship with hwntools. Each crate keeps its own
+# Cargo.toml, README, CHANGELOG and licenses, and is still released on its own (see RELEASING.md).
+# The Python package itself is built by hatchling from pyproject.toml and does not use Cargo.
+[workspace]
+members = [
+  "crates/fwsift",
+  "crates/bootlint",
+  "crates/baudhound",
+  "crates/mcpwarden",
+]
+resolver = "3"
+
+# Release profile shared by all tools. Cargo ignores [profile] sections in member crates, so
+# the settings live here. `strip` matches maturin's `strip = true` in the crates' pyproject.toml.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
