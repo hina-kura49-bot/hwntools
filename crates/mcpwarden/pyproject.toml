@@ -29,10 +29,10 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/reflex-hs/mcpwarden"
-Source = "https://github.com/reflex-hs/mcpwarden"
-Issues = "https://github.com/reflex-hs/mcpwarden/issues"
-Changelog = "https://github.com/reflex-hs/mcpwarden/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/reflex-hs/hwntools/tree/main/crates/mcpwarden"
+Source = "https://github.com/reflex-hs/hwntools/tree/main/crates/mcpwarden"
+Issues = "https://github.com/reflex-hs/hwntools/issues"
+Changelog = "https://github.com/reflex-hs/hwntools/blob/main/crates/mcpwarden/CHANGELOG.md"
 
 [tool.maturin]
 bindings = "bin"

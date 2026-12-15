@@ -38,7 +38,9 @@ On PyPI the package is called `hwntools-mcpwarden` (the name `mcpwarden` is too 
 existing project there); the command it installs is `mcpwarden`.
 
 [hwntools](https://github.com/reflex-hs/hwntools) installs it together with the other
-Reflex tools with `pip install "hwntools[tools]"`.
+Reflex tools: `pip install hwntools`. The source lives in the hwntools repository under
+[`crates/mcpwarden`](https://github.com/reflex-hs/hwntools/tree/main/crates/mcpwarden); report issues
+at <https://github.com/reflex-hs/hwntools/issues>.
 
 To build from source with Cargo:
 
@@ -46,7 +48,7 @@ Building from source requires Rust 1.88 or newer.
 
 ```sh
 # latest version from GitHub (works today)
-cargo install --locked --git https://github.com/reflex-hs/mcpwarden
+cargo install --locked --git https://github.com/reflex-hs/hwntools mcpwarden
 
 # from crates.io (once published)
 cargo install --locked mcpwarden
@@ -220,7 +222,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo install --locked --git https://github.com/reflex-hs/mcpwarden
+      - run: cargo install --locked --git https://github.com/reflex-hs/hwntools mcpwarden
       - run: mcpwarden scan . --sarif -o mcpwarden.sarif --fail-on none
       - uses: github/codeql-action/upload-sarif@v3
         with:

@@ -30,13 +30,15 @@ pipx install fwsift        # or: uv tool install fwsift, or pip install fwsift
 ```
 
 [hwntools](https://github.com/reflex-hs/hwntools) installs it together with the other
-Reflex tools with `pip install "hwntools[tools]"`.
+Reflex tools: `pip install hwntools`. The source lives in the hwntools repository under
+[`crates/fwsift`](https://github.com/reflex-hs/hwntools/tree/main/crates/fwsift); report issues
+at <https://github.com/reflex-hs/hwntools/issues>.
 
 To build from source with Cargo:
 
 ```sh
 # latest version from GitHub (works today)
-cargo install --locked --git https://github.com/reflex-hs/fwsift
+cargo install --locked --git https://github.com/reflex-hs/hwntools fwsift
 
 # from crates.io (once published)
 cargo install --locked fwsift
@@ -45,7 +47,7 @@ cargo install --locked fwsift
 cargo install --locked --path .
 
 # build without any network code at all (drops the --osv feature)
-cargo install --locked --git https://github.com/reflex-hs/fwsift --no-default-features
+cargo install --locked --git https://github.com/reflex-hs/hwntools fwsift --no-default-features
 ```
 
 Building from source requires Rust 1.88 or newer.

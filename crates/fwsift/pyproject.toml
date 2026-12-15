@@ -27,10 +27,10 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/reflex-hs/fwsift"
-Source = "https://github.com/reflex-hs/fwsift"
-Issues = "https://github.com/reflex-hs/fwsift/issues"
-Changelog = "https://github.com/reflex-hs/fwsift/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/reflex-hs/hwntools/tree/main/crates/fwsift"
+Source = "https://github.com/reflex-hs/hwntools/tree/main/crates/fwsift"
+Issues = "https://github.com/reflex-hs/hwntools/issues"
+Changelog = "https://github.com/reflex-hs/hwntools/blob/main/crates/fwsift/CHANGELOG.md"
 
 [tool.maturin]
 bindings = "bin"
