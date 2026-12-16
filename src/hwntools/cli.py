@@ -14,6 +14,7 @@ from .context import context
 from .exceptions import HwnError
 from .log import log
 from .tubes.tube import Tube
+from .util.misc import safe_text
 
 if TYPE_CHECKING:
     from .sim import FakeUBoot
@@ -99,7 +100,7 @@ def cmd_uboot_env(args: argparse.Namespace) -> int:
         print(json.dumps(env, indent=2, sort_keys=True))
     else:
         for k in sorted(env):
-            print(f"{k}={env[k]}")
+            print(safe_text(f"{k}={env[k]}"))
     return 0
 
 
@@ -213,7 +214,7 @@ def cmd_ports(args: argparse.Namespace) -> int:
         log.info("No serial ports found")
         return 1
     for p in ports:
-        print(f"{p.device:<28} {p.selector or '-':<34} {p.description}")
+        print(safe_text(f"{p.device:<28} {p.selector or '-':<34} {p.description}"))
     return 0
 
 
@@ -275,7 +276,7 @@ def cmd_sigs(args: argparse.Namespace) -> int:
         )
     else:
         for m in matches:
-            print(f"{m.offset:#010x}  {m.name:<10} {m.description}")
+            print(f"{m.offset:#010x}  {m.name:<10} {safe_text(m.description)}")
     return 0
 
 
@@ -286,7 +287,7 @@ def cmd_fw_unpack(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(res.to_dict(), indent=2))
         return 0
-    print(f"backend: {res.backend}  outdir: {res.outdir}  files: {len(res.files)}")
+    print(safe_text(f"backend: {res.backend}  outdir: {res.outdir}  files: {len(res.files)}"))
     for label, items in (
         ("rootfs", res.rootfs),
         ("kernel", res.kernels),
@@ -295,11 +296,11 @@ def cmd_fw_unpack(args: argparse.Namespace) -> int:
         ("kconfig", res.kconfigs),
     ):
         for p in items:
-            print(f"  {label:<8} {p.relative_to(res.outdir)}")
+            print(safe_text(f"  {label:<8} {p.relative_to(res.outdir)}"))
     for n in res.notes:
-        print(f"info: {n}")
+        print(safe_text(f"info: {n}"))
     for w in res.warnings:
-        print(f"warning: {w}")
+        print(safe_text(f"warning: {w}"))
     if args.tree:
         print(res.tree())
     return 0

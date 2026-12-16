@@ -29,6 +29,7 @@ from typing import Any
 from ..context import context
 from ..exceptions import HwnError, ToolNotFoundError
 from ..log import log
+from ..util.misc import safe_text
 from ._fallback import FallbackExtractor, Limits
 from ._safe import ExtractionLimitError, UnsafePathError
 
@@ -59,7 +60,10 @@ class UnpackResult:
 
     def tree(self, max_entries: int = 200) -> str:
         """Indented listing of the extracted tree: each entry sits under its parent
-        directory, sub-directories before files, both sorted by name."""
+        directory, sub-directories before files, both sorted by name.
+
+        Names and link targets come from the image: control characters in them are shown
+        as ``\\xNN`` (see :func:`hwntools.util.safe_text`)."""
         lines: list[str] = []
         for path, depth in _walk_tree(self.outdir):
             if len(lines) >= max_entries:
@@ -71,7 +75,7 @@ class UnpackResult:
                 suffix = "/"
             else:
                 suffix = ""
-            lines.append("  " * depth + path.name + suffix)
+            lines.append("  " * depth + safe_text(path.name + suffix))
         return "\n".join(lines)
 
     def to_dict(self) -> dict[str, Any]:

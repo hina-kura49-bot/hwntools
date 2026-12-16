@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import re
 from collections.abc import Iterator
 
 __all__ = [
@@ -13,6 +14,7 @@ __all__ = [
     "enhex",
     "hexdump",
     "printable_ratio",
+    "safe_text",
     "unhex",
     "xor",
 ]
@@ -131,3 +133,26 @@ def printable_ratio(data: bytes) -> float:
         return 0.0
     good = sum(1 for b in data if 0x20 <= b < 0x7F or b in (0x09, 0x0A, 0x0D))
     return good / len(data)
+
+
+# C0 and C1 controls (ESC, BEL, CR, CSI, ...), DEL, bidi overrides/isolates and lone surrogates.
+_UNSAFE = re.compile("[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
+
+
+def safe_text(text: str, keep: str = "") -> str:
+    """Make *text* safe to print on a terminal: control characters become ``\\xNN``.
+
+    Strings from a firmware image or a device (file names, link targets, image names,
+    environment values) can carry escape sequences that retitle the terminal, clear the
+    screen or hide what follows. C0 and C1 control characters and DEL are replaced by
+    ``\\xNN``; bidirectional overrides and lone surrogates by ``\\uNNNN``. Characters listed
+    in *keep* (e.g. ``"\\n\\t"``) are left alone. Other text, including non-ASCII, is unchanged.
+    """
+
+    def escape(m: re.Match[str]) -> str:
+        ch = m.group()
+        if ch in keep:
+            return ch
+        return f"\\x{ord(ch):02x}" if ord(ch) < 0x100 else f"\\u{ord(ch):04x}"
+
+    return _UNSAFE.sub(escape, text)
