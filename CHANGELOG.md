@@ -90,6 +90,8 @@ connected devices as hostile input.
   sits next to the file while the dump runs and is removed when it completes; a file whose
   record shows another address, or that has no record (a finished dump, a file from
   elsewhere), is refused with a message pointing at `resume=False` / `--no-resume` (#50).
+- Install docs: a note for hwntools 0.3.0, which has no `tools` extra, on installing the Rust
+  tools next to it. CI runs on Python 3.14 and 3.15 too, and the classifiers list them (#63).
 
 ## [0.4.0] - 2026-12-07
 
