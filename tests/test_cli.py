@@ -153,6 +153,45 @@ def test_fw_unpack_and_analyze(
 
 
 @posix_only
+def test_fw_analyze_fail_on_when_nothing_was_scanned(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#20/#35: with --fail-on, "not scanned" must not exit 0 like a clean image."""
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path / "nocargo"))
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    f = tmp_path / "fw.bin"
+    f.write_bytes(img.full_image())
+    argv = ["-q", "fw", "analyze", str(f), "--backend", "python", "--fail-on", "high"]
+    assert main([*argv, "-o", str(tmp_path / "a")]) == 3
+    out = capsys.readouterr()
+    assert "Findings: none" not in out.out
+    assert "not scanned" in out.out
+    assert main([*argv, "-o", str(tmp_path / "b"), "--json"]) == 3
+    assert json.loads(capsys.readouterr().out)["scanned"] is False
+    # without --fail-on the exit status stays 0
+    assert (
+        main(["-q", "fw", "analyze", str(f), "-o", str(tmp_path / "c"), "--backend", "python"]) == 0
+    )
+
+
+@posix_only
+def test_fw_analyze_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bindir = tmp_path / "bin"
+    use_recording(monkeypatch, bindir, "fwsift", "fwsift_findings")
+    use_recording(monkeypatch, bindir, "bootlint", "bootlint_clean")
+    root = tmp_path / "squashfs-root"
+    (root / "etc").mkdir(parents=True)
+    (root / "bin").mkdir()
+    (root / "etc" / "passwd").write_text("root::0:0::/root:/bin/sh\n")
+    assert main(["-q", "fw", "analyze", str(root)]) == 0
+    out = capsys.readouterr().out
+    assert "CRED-001" in out
+    assert main(["-q", "fw", "unpack", str(root)]) == 2
+
+
+@posix_only
 def test_uboot_env_and_dump_over_pty(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     with PtyBridge(FakeUBoot(memory=MEM, autoboot_delay=10)) as bridge:
         assert (

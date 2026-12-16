@@ -57,6 +57,25 @@ connected devices as hostile input.
   platform, and points `cargo install` at this repository
   (`cargo install --git https://github.com/reflex-hs/hwntools fwsift`).
 
+### Fixed
+- `fw analyze` no longer reports `Findings: none` when nothing was scanned: a missing fwsift
+  or bootlint, a scan that failed, or an image where no root filesystem was found now gives
+  `Findings: not scanned (...)`. `AnalysisResult` has `scanned` and `not_scanned`, the JSON
+  output has `"scanned"` and `"not_scanned"`, and `--fail-on` exits with status 3 when the
+  scan was incomplete and no finding reached the threshold (#20, #35).
+- `fw analyze` takes an already extracted directory (for example `squashfs-root`) and scans it
+  in place without unpacking or writing into it; `fw unpack` on a directory says so instead of
+  printing only the path (#35).
+- Root filesystems are recognised by a score instead of requiring top-level `etc/` plus `bin/`
+  or `sbin/`, so minimal initramfs roots (`init`, `etc/`, `usr/sbin/<daemon>`) and usr-merged
+  roots (`bin -> /usr/bin`) are scanned. Symlinks in the image are never resolved on the host
+  (#34).
+- With `backend="auto"`, a partial native unblob result is kept when the retry in Docker fails,
+  a backend that fails is reported as a warning and the next one is tried, and a failure
+  without output says so (and where the log is) instead of ending in an empty error. A Docker
+  run that wrote no report is no longer taken for a success because native unblob left one
+  (#24).
+
 ## [0.4.0] - 2026-12-07
 
 ### Added

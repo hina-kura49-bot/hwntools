@@ -12,7 +12,7 @@ from ..log import log
 from ..tools import bootlint, fwsift
 from ..tools._common import SEVERITIES, Finding, ToolError, severity_rank
 from ..util.misc import safe_text
-from ._unpack import UnpackResult, _is_env_bin, unpack
+from ._unpack import UnpackResult, _is_env_bin, _looks_like_root, classify_tree, unpack
 
 __all__ = ["AnalysisResult", "analyze"]
 
@@ -27,6 +27,14 @@ class AnalysisResult:
     findings: list[Finding] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    not_scanned: list[str] = field(default_factory=list)
+    """Why part of the image was not scanned (a missing tool, no root filesystem found).
+    Empty when every scan ran: only then does "no findings" mean a clean result."""
+
+    @property
+    def scanned(self) -> bool:
+        """True if fwsift scanned at least one root filesystem and nothing was skipped."""
+        return bool(self.fwsift) and not self.not_scanned
 
     def counts(self) -> dict[str, int]:
         """Number of findings per severity, most severe first (all five keys present)."""
@@ -40,6 +48,8 @@ class AnalysisResult:
         return {
             "unpack": self.unpack.to_dict(),
             "summary": self.counts(),
+            "scanned": self.scanned,
+            "not_scanned": self.not_scanned,
             "findings": [f.to_dict() for f in self.findings],
             "components": [
                 {"name": c.name, "version": c.version, "purl": c.purl, "cpe": c.cpe}
@@ -62,11 +72,15 @@ class AnalysisResult:
         for r in u.rootfs:
             lines.append(f"  rootfs: {r.relative_to(u.outdir)}")
         counts = self.counts()
-        lines.append(
-            "Findings: " + ", ".join(f"{k} {v}" for k, v in counts.items() if v)
-            if self.findings
-            else "Findings: none"
-        )
+        if self.findings:
+            line = "Findings: " + ", ".join(f"{k} {v}" for k, v in counts.items() if v)
+            if not self.scanned:
+                line += " (incomplete scan, see below)"
+        elif self.scanned:
+            line = "Findings: none"
+        else:
+            line = "Findings: not scanned (" + "; ".join(self.not_scanned) + ")"
+        lines.append(line)
         for f in self.findings[:limit]:
             where = f.path or ""
             if f.line:
@@ -80,6 +94,7 @@ class AnalysisResult:
             lines.append(f"  ... {len(self.findings) - limit} more (use --json for all)")
         lines += [f"info: {n}" for n in self.notes]
         lines += [f"warning: {w}" for w in self.warnings]
+        lines += [f"not scanned: {r}" for r in self.not_scanned if self.findings]
         return "\n".join(safe_text(line) for line in lines)
 
 
@@ -94,25 +109,44 @@ def analyze(
     """Unpack *image*, run ``fwsift`` on every root filesystem and ``bootlint`` on DTB/FIT,
     U-Boot env and kernel config candidates; merge the findings (most severe first).
 
-    Missing tools are reported as warnings, so the unpack result is always returned.
+    *image* may also be a directory that is already extracted (``squashfs-root``): it is
+    scanned in place, nothing is unpacked or written into it, and *outdir*, *backend* and
+    *force* are ignored. If no root filesystem is recognised inside it, the directory itself
+    is scanned as one.
+
+    Missing tools are reported as warnings, so the unpack result is always returned. What
+    could not be scanned is listed in :attr:`AnalysisResult.not_scanned`; check
+    :attr:`AnalysisResult.scanned` before reading "no findings" as a clean image.
     *force* is passed to :func:`~hwntools.firmware.unpack` (redo an earlier extraction).
     """
-    up = unpack(image, outdir, backend=backend, timeout=timeout, force=force)
+    if Path(image).is_dir():
+        up = _directory(Path(image), outdir is not None)
+    else:
+        up = unpack(image, outdir, backend=backend, timeout=timeout, force=force)
     res = AnalysisResult(unpack=up, warnings=list(up.warnings), notes=list(up.notes))
 
+    if not up.rootfs:
+        res.not_scanned.append("no root filesystem found, so fwsift had nothing to scan")
+        hint = (
+            "try another backend (--backend unblob or docker), look in the warnings for a "
+            "missing extractor, or pass an already extracted directory"
+        )
+        res.notes.append(hint)
     for root in up.rootfs:
+        rel = str(root.relative_to(up.outdir))
         try:
             rep = fwsift.scan(root, osv=osv, timeout=timeout)
         except ToolNotFoundError as exc:
             res.warnings.append(str(exc))
+            res.not_scanned.append(f"fwsift is not installed ({len(up.rootfs)} rootfs skipped)")
             break
         except ToolError as exc:
             res.warnings.append(f"fwsift on {root}: {exc}")
+            res.not_scanned.append(f"fwsift failed on {rel}")
             continue
         res.fwsift.append(rep)
-        prefix = str(root.relative_to(up.outdir))
         for f in rep.findings:
-            res.findings.append(_rebase(f, prefix))
+            res.findings.append(_rebase(f, rel))
 
     text_targets = [*up.dtbs, *up.kconfigs] + [p for p in up.env_candidates if not _is_bin(p)]
     bin_envs = [p for p in up.env_candidates if _is_bin(p)]
@@ -125,9 +159,15 @@ def analyze(
             brep = bootlint.audit(paths, type=kind, timeout=timeout)
         except ToolNotFoundError as exc:
             res.warnings.append(str(exc))
+            res.not_scanned.append(
+                f"bootlint is not installed ({len(text_targets) + len(bin_envs)} file(s) skipped)"
+            )
             break
         except ToolError as exc:
             res.warnings.append(f"bootlint: {exc}")
+            res.not_scanned.append(
+                "bootlint failed on " + ", ".join(_rel(str(p), up.outdir) for p in paths)
+            )
             continue
         res.bootlint.append(brep)
         for bf in brep.errors:
@@ -138,11 +178,39 @@ def analyze(
             res.findings.append(_with_path(f, _rel(f.path or "", up.outdir)))
 
     res.findings.sort(key=lambda f: (-severity_rank(f.severity), f.tool, f.rule_id, f.path or ""))
-    log.success(
-        "Analysis done: %s",
-        ", ".join(f"{k} {v}" for k, v in res.counts().items() if v) or "no findings",
-    )
+    found = ", ".join(f"{k} {v}" for k, v in res.counts().items() if v) or "no findings"
+    if res.scanned:
+        log.success("Analysis done: %s", found)
+    else:
+        log.warning("Analysis incomplete: %s; not scanned: %s", found, "; ".join(res.not_scanned))
     return res
+
+
+def _directory(path: Path, outdir_given: bool) -> UnpackResult:
+    """An :class:`UnpackResult` for a tree someone already extracted; nothing is written."""
+    root = path.resolve()
+    found = classify_tree(root)
+    up = UnpackResult(
+        image=root,
+        outdir=root,
+        backend="directory",
+        files=found["files"],
+        rootfs=found["rootfs"],
+        kernels=found["kernels"],
+        dtbs=found["dtbs"],
+        env_candidates=found["env"],
+        kconfigs=found["kconfigs"],
+    )
+    if outdir_given:
+        up.warnings.append("the input is a directory: it is scanned in place, outdir is ignored")
+    if _looks_like_root(root):
+        up.rootfs = [root]
+    elif not up.rootfs:
+        up.rootfs = [root]
+        up.notes.append(
+            f"no root filesystem recognised in {root}; scanning it as a root filesystem"
+        )
+    return up
 
 
 def _is_bin(p: Path) -> bool:
@@ -179,7 +247,7 @@ def _with_path(f: Finding, path: str) -> Finding:
 def _rebase(f: Finding, prefix: str) -> Finding:
     path = f.path or ""
     if path.startswith("/"):
-        path = f"{prefix}{path}"
+        path = path.lstrip("/") if prefix == "." else f"{prefix}{path}"
     location = None if f.location == f.path else f.location
     return Finding(
         f.tool,

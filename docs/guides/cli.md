@@ -19,6 +19,7 @@ dump ...`. `--timeout` sets `context.timeout`, the default I/O timeout in second
 | `0` | success |
 | `1` | `hwn fw analyze --fail-on`: a finding at or above the threshold exists; `hwn autobaud`: no output on any rate |
 | `2` | an error (device, file, tool or argument), printed as `[-] ...` |
+| `3` | `hwn fw analyze --fail-on`: no finding reached the threshold, but part of the image was not scanned (a missing fwsift or bootlint, no root filesystem found) |
 | `130` | interrupted with Ctrl-C |
 
 ### Ports
@@ -198,7 +199,8 @@ Unpack, then run fwsift and bootlint on what was found; see
 ```console
 $ hwn fw analyze firmware.bin
 $ hwn fw analyze firmware.bin --json > triage.json
-$ hwn fw analyze firmware.bin --fail-on high          # exit 1 on high or critical findings
+$ hwn fw analyze firmware.bin --fail-on high          # exit 1 on high or critical findings, 3 if not fully scanned
+$ hwn fw analyze ./squashfs-root                      # an already extracted tree, scanned in place
 ```
 
 <!-- hwn-help: fw analyze -->

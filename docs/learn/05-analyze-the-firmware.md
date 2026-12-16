@@ -117,7 +117,8 @@ starts a shell **without a login** (`etc/inittab` line 2), and a startup script 
 `telnetd -l /bin/sh`, a root shell for anyone on the network.
 
 Without fwsift and bootlint installed, `analyze` still unpacks the image, prints
-`Findings: none` and adds a warning for each missing tool, so it is safe to run in CI.
+`Findings: not scanned (...)` and adds a warning for each missing tool. With `--fail-on` it
+then exits with status 3, so an image that was never scanned does not pass CI as clean.
 
 ## Try it
 
