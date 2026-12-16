@@ -32,6 +32,9 @@ env:
 
 jobs:
   lint:
+    # Named so that it cannot be mistaken for the `lint` job of ci.yml, which is a required
+    # status check on main.
+    name: rust lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
