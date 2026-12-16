@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..util.crc import crc32
-from ._safe import ExtractionLimitError, UnsafePathError, safe_join
+from ._safe import ExtractionLimitError, UnsafePathError, safe_dir, safe_join
 from .analysis import find_signatures
 
 __all__ = ["FallbackExtractor", "Limits"]
@@ -220,6 +220,9 @@ class FallbackExtractor:
         if depth > self.limits.max_depth:
             self.warnings.append(f"max depth {self.limits.max_depth} reached")
             return
+        # *dirpath* may be named after extracted content (post-scan): never follow a symlink
+        # planted there, and never leave the output directory.
+        dirpath = safe_dir(self.outdir, dirpath)
         dirpath.mkdir(parents=True, exist_ok=True)
         if data[257:262] == b"ustar" and self._extract_tar(data, safe_join(dirpath, "tar-root")):
             return
@@ -335,7 +338,10 @@ class FallbackExtractor:
         )
         sub = safe_join(dirpath, f"{off:08x}.uimage-{kind}")
         sub.mkdir(parents=True, exist_ok=True)
-        (sub / "uimage-name.txt").write_text(name + "\n")
+        try:
+            self._write(sub, "uimage-name.txt", (name + "\n").encode())
+        except UnsafePathError as exc:
+            self.warnings.append(f"uImage at {off:#x}: {exc}")
         method = _COMP_UIMAGE.get(comp)
         if method and method != "none":
             got = self._bounded(method, payload)

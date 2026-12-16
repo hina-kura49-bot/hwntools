@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 
 from ..exceptions import HwnError
 
-__all__ = ["ExtractionLimitError", "UnsafePathError", "safe_join"]
+__all__ = ["ExtractionLimitError", "UnsafePathError", "safe_dir", "safe_join"]
 
 
 class UnsafePathError(HwnError):
@@ -53,3 +53,26 @@ def safe_join(base: Path, name: str) -> Path:
     if base_real != resolved_parent and base_real not in resolved_parent.parents:
         raise UnsafePathError(f"member {name!r} resolves outside {base}")
     return target
+
+
+def safe_dir(root: Path, path: Path) -> Path:
+    """Return *path* (a directory at or below *root*) after checking it the same way.
+
+    :func:`safe_join` trusts its *base*. This is the check for a base that was derived from
+    extracted content: *path* must lie inside *root* and neither it nor any directory between
+    the two may be a symlink. *root* itself is trusted (the caller chose it).
+    """
+    root_real = Path(os.path.realpath(root))
+    absolute = Path(os.path.abspath(path))
+    for anchor in (Path(os.path.abspath(root)), root_real):
+        try:
+            rel = absolute.relative_to(anchor)
+        except ValueError:
+            continue
+        cur = root_real
+        for part in rel.parts:
+            cur = cur / part
+            if cur.is_symlink():
+                raise UnsafePathError(f"directory {str(path)!r} goes through symlink {cur}")
+        return cur
+    raise UnsafePathError(f"directory {str(path)!r} is outside {root}")
