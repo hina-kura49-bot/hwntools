@@ -1,6 +1,9 @@
 """Work with a Linux serial console: detect login/root prompts, log in, run commands with
 reliable output framing, exfiltrate files and upload files over a plain text console.
 
+The helper drives a tube and stays in Python; prompt classification, the command framing
+and the ``printf`` encoding are in Rust.
+
 Example::
 
     from hwntools import *
@@ -24,6 +27,7 @@ import time
 from collections.abc import Iterable, Sequence
 from typing import Literal
 
+from . import _native
 from .context import context
 from .exceptions import HwnError, HwnTimeoutError, ParseError
 from .log import log
@@ -54,11 +58,10 @@ DEFAULT_CREDENTIALS: tuple[tuple[str, str], ...] = (
     ("pi", "raspberry"),
 )
 
+# What login() waits for in the stream (with Tube.recvregex, so Python regexes). Recognising
+# a prompt in output already received is LinuxShell.classify(), in Rust.
 _LOGIN_RE = re.compile(rb"(?i)(?:login|username)\s*:\s*$")
 _PASSWORD_RE = re.compile(rb"(?i)password\s*:\s*$")
-_ROOT_RE = re.compile(rb"#\s?$")
-_USER_RE = re.compile(rb"[$>%]\s?$")
-_ANSI_RE = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]")
 
 
 class CommandResult(str):
@@ -89,18 +92,12 @@ class LinuxShell:
     # ------------------------------------------------------------------ state detection
     @staticmethod
     def classify(output: bytes) -> ShellState:
-        """Classify the tail of console output as a prompt type."""
-        tail = _ANSI_RE.sub(b"", output).replace(b"\r", b"").rstrip(b"\n")
-        last = tail.rsplit(b"\n", 1)[-1]
-        if _PASSWORD_RE.search(last):
-            return "password"
-        if _LOGIN_RE.search(last):
-            return "login"
-        if _ROOT_RE.search(last):
-            return "root"
-        if _USER_RE.search(last):
-            return "user"
-        return "unknown"
+        """Classify the tail of console output as a prompt type.
+
+        ANSI colour codes and CRs are ignored; the last line decides: ``password:``,
+        ``login:`` / ``username:``, a ``#`` prompt (root) or a ``$``, ``>`` or ``%`` prompt.
+        """
+        return _native.shell_classify(bytes(output))  # type: ignore[return-value]
 
     def detect(self, timeout: float = 3.0) -> ShellState:
         """Report which prompt the console shows.
@@ -192,12 +189,8 @@ class LinuxShell:
         Output is framed by random markers so that echo, prompts and kernel messages
         around it are discarded reliably.
         """
-        tag = secrets.token_hex(4)
-        start, end = f"HWN{tag}S", f"HWN{tag}E"
         # The markers are split with '' so the echoed command line never contains them.
-        a, b = start[:4], start[4:]
-        c, d = end[:4], end[4:]
-        line = f"echo {a}''{b}; {cmd}; echo \"{c}\"''\"{d}$?\""
+        line, start, end = _native.shell_marker_command(secrets.token_hex(4), cmd)
         # The output is framed by unique markers, so stale bytes (the previous prompt) cannot
         # be mistaken for it: drop what has arrived, without waiting for the line to go quiet.
         self.tube.clean(0)
@@ -208,14 +201,9 @@ class LinuxShell:
         if data is None:
             raise HwnTimeoutError(f"timeout running {cmd!r}")
         status = int(data.group(1))
-        blob = data.string[: data.start()]
-        idx = blob.rfind(start.encode())
-        if idx == -1:
+        body = _native.shell_marked_output(data.string[: data.start()], start.encode())
+        if body is None:
             raise ParseError(f"start marker missing in output of {cmd!r}")
-        body = blob[idx + len(start) :]
-        body = body.replace(b"\r\n", b"\n").replace(b"\r", b"")
-        if body.startswith(b"\n"):
-            body = body[1:]
         self.tube.recvuntil(b"\n", timeout=0.5)  # rest of the marker line
         result = CommandResult(body.decode("latin-1"), status)
         if check and status != 0:
@@ -349,7 +337,7 @@ class LinuxShell:
                     enc = base64.b64encode(piece).decode()
                     cmd = f"echo {enc} | base64 -d >> {q}"
                 elif meth == "printf":
-                    enc = "".join(f"\\{b:03o}" for b in piece)
+                    enc = _native.shell_printf_escape(piece)
                     cmd = f"printf '{enc}' >> {q}"
                 else:
                     raise ValueError(f"unknown method {meth!r}")

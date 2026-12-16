@@ -1,5 +1,8 @@
 """Client for OpenOCD's TCL RPC server (default port 6666).
 
+The connection, the reply framing and the parsing of replies (``catch`` results,
+``read_memory``, ``mem2array``, ``reg``) are in Rust; this module keeps the API.
+
 Example::
 
     from hwntools import OpenOCD
@@ -12,13 +15,12 @@ Example::
 
 from __future__ import annotations
 
-import contextlib
 import os
-import re
 import socket
 from collections.abc import Sequence
 from pathlib import Path
 
+from . import _native
 from .exceptions import HwnError, HwnTimeoutError, SafetyError
 from .log import log
 
@@ -32,9 +34,8 @@ class OpenOCDError(HwnError):
 
 
 def _tcl_quote(arg: str) -> str:
-    if arg and re.fullmatch(r"[A-Za-z0-9_./:\-+]+", arg):
-        return arg
-    return "{" + arg.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}") + "}"
+    """Quote *arg* for Tcl: plain words as they are, anything else in escaped braces."""
+    return _native.tcl_quote(arg)
 
 
 class OpenOCD:
@@ -52,20 +53,23 @@ class OpenOCD:
         self.host = host
         self.port = port
         self.timeout = timeout
-        self.sock = socket.create_connection((host, port), timeout=timeout)
-        self._buf = bytearray()
+        sock = socket.create_connection((host, port), timeout=timeout)
+        sock.setblocking(True)
+        self._conn = _native.TcpConnection(
+            sock.detach(),
+            eof_message="OpenOCD closed the connection",
+            error_prefix="OpenOCD connection lost: ",
+        )
+        self._buf = _native.RecvBuffer()
         self._has_read_memory: bool | None = None
 
     # ------------------------------------------------------------------ transport
     def raw(self, command: str, timeout: float | None = None) -> str:
         """Send a raw TCL command and return OpenOCD's reply (no error checking)."""
-        self.sock.settimeout(timeout if timeout is not None else self.timeout)
-        try:
-            self.sock.sendall(command.encode() + _TERM)
-        except OSError as exc:
-            raise EOFError(f"OpenOCD connection lost: {exc}") from exc
+        wait = timeout if timeout is not None else self.timeout
+        self._conn.send(command.encode() + _TERM)
         searched = 0  # the terminator is one byte: only new data needs a look
-        while (idx := self._buf.find(_TERM, searched)) == -1:
+        while (found := self._buf.find([_TERM], searched)) is None:
             searched = len(self._buf)
             if searched > self.max_reply:
                 self._buf.clear()
@@ -73,32 +77,25 @@ class OpenOCD:
                     f"reply to {command!r} is larger than {self.max_reply} bytes "
                     "(set max_reply to allow more)"
                 )
-            try:
-                data = self.sock.recv(65536)
-            except TimeoutError as exc:
-                raise HwnTimeoutError(f"OpenOCD did not answer {command!r}") from exc
-            except OSError as exc:
-                raise EOFError(f"OpenOCD connection lost: {exc}") from exc
+            data = self._conn.recv(65536, wait)
             if not data:
-                raise EOFError("OpenOCD closed the connection")
-            self._buf += data
-        reply = bytes(self._buf[:idx])
-        del self._buf[: idx + 1]
+                raise HwnTimeoutError(f"OpenOCD did not answer {command!r}")
+            self._buf.push(data)
+        reply = self._buf.take(found[0])
+        self._buf.take(1)
         return reply.decode("latin-1")
 
     def cmd(self, command: str, timeout: float | None = None) -> str:
         """Run *command*; raise :class:`OpenOCDError` if it fails. Returns its result."""
-        wrapped = f'set _hwn_rc [catch {{{command}}} _hwn_res]; set _hwn_o "$_hwn_rc $_hwn_res"'
-        reply = self.raw(wrapped, timeout)
-        code, _, result = reply.partition(" ")
-        if code.strip() != "0":
-            raise OpenOCDError(f"{command!r} failed: {result.strip()}")
+        reply = self.raw(_native.openocd_catch_command(command), timeout)
+        ok, result = _native.openocd_catch_reply(reply)
+        if not ok:
+            raise OpenOCDError(f"{command!r} failed: {result}")
         return result
 
     def close(self) -> None:
         """Close the RPC connection (OpenOCD keeps running)."""
-        with contextlib.suppress(OSError):
-            self.sock.close()
+        self._conn.close()
 
     def __enter__(self) -> OpenOCD:
         return self
@@ -143,10 +140,10 @@ class OpenOCD:
         if value is not None:
             self.cmd(f"reg {name} {value:#x}")
         out = self.cmd(f"reg {name}")
-        m = re.search(r"0x[0-9a-fA-F]+", out.split(":")[-1])
-        if not m:
+        digits = _native.openocd_reg_value(out)
+        if digits is None:
             raise OpenOCDError(f"cannot parse register output: {out!r}")
-        return int(m.group(0), 16)
+        return int(digits, 16)
 
     # ------------------------------------------------------------------ memory
     def read_memory(self, address: int, size: int, width: int = 8) -> bytes:
@@ -168,8 +165,7 @@ class OpenOCD:
             try:
                 out = self.cmd(f"read_memory {address:#x} {width} {count}")
                 self._has_read_memory = True
-                values = [int(v, 0) for v in out.split()]
-                return b"".join(v.to_bytes(step, "little") for v in values)
+                return _native.openocd_read_memory(out, step)
             except OpenOCDError as exc:
                 if "invalid command name" not in str(exc):
                     raise
@@ -179,20 +175,12 @@ class OpenOCD:
             "set _hwn_o {}; foreach {k v} [array get _hwn_arr] {lappend _hwn_o [list $k $v]}; "
             "set _hwn_o"
         )
-        pairs = re.findall(r"\{?(\d+) (\d+)\}?", out)
-        vals = {int(k): int(v) for k, v in pairs}
-        return b"".join(vals[i].to_bytes(step, "little") for i in range(count))
+        return _native.openocd_mem2array(out, step, count)
 
     def write_memory(self, address: int, data: bytes, width: int = 8) -> None:
         """Write *data* at *address* (RAM / MMIO; use :meth:`flash_write_image` for flash)."""
-        step = width // 8
-        if width not in (8, 16, 32, 64) or len(data) % step:
-            raise ValueError("bad width or data length")
-        values = [int.from_bytes(data[i : i + step], "little") for i in range(0, len(data), step)]
-        for i in range(0, len(values), 256):
-            part = values[i : i + 256]
-            addr = address + i * step
-            self.cmd(f"write_memory {addr:#x} {width} {{{' '.join(hex(v) for v in part)}}}")
+        for command in _native.openocd_write_memory(address, bytes(data), width):
+            self.cmd(command)
 
     def read_u32(self, address: int) -> int:
         """Read one little-endian 32-bit word at *address* (32-bit access)."""

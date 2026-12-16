@@ -4,11 +4,20 @@
 //! functions here do the work. Heavy pure functions release the GIL while they run.
 
 use std::collections::HashMap;
+use std::io::Write as _;
+use std::net::{Shutdown, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::RwLock;
 
+use hwntools_core::devices::{self as dev, NumberError, SetenvError};
+use hwntools_core::pump::{self, End, Pump};
+use hwntools_core::tube::{self as tb, RecvBuffer as CoreBuffer, TelnetFilter as CoreTelnet};
+use hwntools_core::util::{self, Cut, CyclicError};
 use hwntools_core::{crc, entropy, parsing, signatures as sig};
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::basic::CompareOp;
+use pyo3::exceptions::{PyEOFError, PyKeyError, PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict, PyString, PyTuple};
+use pyo3::types::{PyByteArray, PyBytes, PyDict, PyString, PyTuple};
 
 #[pyfunction]
 fn shannon_entropy(py: Python<'_>, data: &[u8]) -> f64 {
@@ -176,6 +185,514 @@ fn parse_env(py: Python<'_>, text: &str) -> Vec<(String, String)> {
     py.detach(|| parsing::parse_env(text))
 }
 
+// ---------------------------------------------------------------------- util
+
+fn cyclic_err(e: CyclicError) -> PyErr {
+    match e {
+        CyclicError::BadN => PyValueError::new_err("n must be >= 1"),
+        CyclicError::TooLong { length, maximum } => PyValueError::new_err(format!(
+            "cyclic: length {length} exceeds the maximum {maximum} for this alphabet"
+        )),
+    }
+}
+
+#[pyfunction]
+fn cyclic<'py>(
+    py: Python<'py>,
+    length: Option<i128>,
+    alphabet: &[u8],
+    n: usize,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let out = py
+        .detach(|| util::cyclic(length, alphabet, n))
+        .map_err(cyclic_err)?;
+    Ok(PyBytes::new(py, &out))
+}
+
+#[pyfunction]
+fn cyclic_find(py: Python<'_>, subseq: &[u8], alphabet: &[u8], n: usize) -> PyResult<i128> {
+    py.detach(|| util::cyclic_find(subseq, alphabet, n))
+        .map_err(cyclic_err)
+}
+
+#[pyfunction]
+fn hexdump(py: Python<'_>, data: &[u8], base: i128, width: usize, skip_repeats: bool) -> String {
+    py.detach(|| util::hexdump(data, base, width, skip_repeats))
+}
+
+#[pyfunction]
+fn xor<'py>(
+    py: Python<'py>,
+    parts: Vec<Bound<'py, PyBytes>>,
+    cut: &str,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let slices: Vec<&[u8]> = parts.iter().map(|p| p.as_bytes()).collect();
+    if slices.is_empty() || slices.iter().any(|p| p.is_empty()) {
+        return Err(PyValueError::new_err("xor() arguments must not be empty"));
+    }
+    let cut = Cut::parse(cut)
+        .ok_or_else(|| PyValueError::new_err("cut must be one of max, min, left, right"))?;
+    let out = py
+        .detach(|| util::xor(&slices, cut))
+        .ok_or_else(|| PyValueError::new_err("xor() arguments must not be empty"))?;
+    Ok(PyBytes::new(py, &out))
+}
+
+#[pyfunction]
+fn printable_ratio(py: Python<'_>, data: &[u8]) -> f64 {
+    py.detach(|| util::printable_ratio(data))
+}
+
+/// `text` and `keep` encoded with `surrogatepass`; returns the result encoded the same way.
+#[pyfunction]
+fn safe_text<'py>(py: Python<'py>, text: &[u8], keep: &[u8]) -> Bound<'py, PyBytes> {
+    PyBytes::new(py, &util::safe_text(text, keep))
+}
+
+// ---------------------------------------------------------------------- tubes
+
+/// The receive buffer of a tube (``Tube.buffer``).
+///
+/// It compares equal to ``bytes`` / ``bytearray`` with the same content, and ``len()``,
+/// ``bytes()``, ``in`` and indexing work as on ``bytes``.
+#[pyclass(module = "hwntools._native")]
+#[derive(Default)]
+struct RecvBuffer {
+    inner: CoreBuffer,
+}
+
+fn bytes_of(obj: &Bound<'_, PyAny>) -> Option<Vec<u8>> {
+    if let Ok(b) = obj.cast::<PyBytes>() {
+        return Some(b.as_bytes().to_vec());
+    }
+    if let Ok(b) = obj.cast::<PyByteArray>() {
+        return Some(b.to_vec());
+    }
+    if let Ok(b) = obj.cast::<RecvBuffer>() {
+        return Some(b.borrow().inner.as_slice().to_vec());
+    }
+    None
+}
+
+#[pymethods]
+impl RecvBuffer {
+    #[new]
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.len()
+    }
+
+    fn __bool__(&self) -> bool {
+        !self.inner.is_empty()
+    }
+
+    fn __bytes__<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, self.inner.as_slice())
+    }
+
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let b = PyBytes::new(py, self.inner.as_slice());
+        Ok(format!("RecvBuffer({})", b.repr()?))
+    }
+
+    fn __richcmp__(&self, py: Python<'_>, other: &Bound<'_, PyAny>, op: CompareOp) -> Py<PyAny> {
+        let Some(o) = bytes_of(other) else {
+            return py.NotImplemented();
+        };
+        let eq = self.inner.as_slice() == o.as_slice();
+        match op {
+            CompareOp::Eq => eq.into_pyobject(py).unwrap().to_owned().into_any().unbind(),
+            CompareOp::Ne => (!eq)
+                .into_pyobject(py)
+                .unwrap()
+                .to_owned()
+                .into_any()
+                .unbind(),
+            _ => py.NotImplemented(),
+        }
+    }
+
+    fn __contains__(&self, item: &Bound<'_, PyAny>) -> PyResult<bool> {
+        if let Ok(n) = item.extract::<u8>() {
+            return Ok(self.inner.as_slice().contains(&n));
+        }
+        let needle = bytes_of(item)
+            .ok_or_else(|| PyTypeError::new_err("a bytes-like object or an int is required"))?;
+        Ok(self.inner.find_first(&[needle.as_slice()], 0).is_some() || needle.is_empty())
+    }
+
+    fn __getitem__<'py>(
+        &self,
+        py: Python<'py>,
+        key: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        PyBytes::new(py, self.inner.as_slice()).get_item(key)
+    }
+
+    /// Append *data* unless the buffer would then hold more than *limit* bytes (``None``: no
+    /// limit). Returns whether it was appended.
+    #[pyo3(signature = (data, limit=None))]
+    fn push(&mut self, data: &[u8], limit: Option<usize>) -> bool {
+        self.inner.push(data, limit)
+    }
+
+    /// Put *data* back at the front.
+    fn unrecv(&mut self, data: &[u8]) {
+        self.inner.unrecv(data);
+    }
+
+    /// Remove and return the first *n* bytes.
+    fn take<'py>(&mut self, py: Python<'py>, n: usize) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.inner.take(n))
+    }
+
+    fn clear(&mut self) {
+        self.inner.clear();
+    }
+
+    /// The last *n* bytes.
+    fn tail<'py>(&self, py: Python<'py>, n: usize) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, self.inner.tail(n))
+    }
+
+    /// ``(index, length)`` of the earliest of *delims*, or ``None``; *searched* is how much of
+    /// the buffer an earlier call already looked at.
+    fn find(&self, delims: Vec<Bound<'_, PyBytes>>, searched: usize) -> Option<(usize, usize)> {
+        let d: Vec<&[u8]> = delims.iter().map(|b| b.as_bytes()).collect();
+        self.inner.find_first(&d, searched)
+    }
+}
+
+/// Removes Telnet IAC sequences from a stream, also when they are split across reads.
+#[pyclass(module = "hwntools._native")]
+#[derive(Default)]
+struct TelnetFilter {
+    inner: CoreTelnet,
+}
+
+#[pymethods]
+impl TelnetFilter {
+    #[new]
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn feed<'py>(&mut self, py: Python<'py>, data: &[u8]) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.inner.feed(data))
+    }
+}
+
+#[pyfunction]
+fn strip_telnet<'py>(py: Python<'py>, data: &[u8]) -> Bound<'py, PyBytes> {
+    PyBytes::new(py, &tb::strip_telnet(data))
+}
+
+fn recv_result<'py>(
+    py: Python<'py>,
+    got: Result<Vec<u8>, End>,
+    eof: &str,
+    closed: &str,
+) -> PyResult<Bound<'py, PyBytes>> {
+    match got {
+        Ok(data) => Ok(PyBytes::new(py, &data)),
+        Err(End::Eof) => Err(PyEOFError::new_err(eof.to_owned())),
+        Err(End::Error(msg)) => Err(PyEOFError::new_err(msg)),
+        Err(End::Closed) => Err(PyEOFError::new_err(closed.to_owned())),
+    }
+}
+
+/// A connected TCP socket, read by a background thread.
+#[pyclass(frozen, module = "hwntools._native")]
+struct TcpConnection {
+    writer: RwLock<Option<TcpStream>>,
+    pump: Pump,
+    closed: AtomicBool,
+    eof_message: String,
+    error_prefix: String,
+}
+
+#[pymethods]
+impl TcpConnection {
+    /// Take over the connected socket *handle* (``socket.detach()``). :class:`EOFError` says
+    /// *eof_message* when the peer closes the connection, and *error_prefix* plus the OS
+    /// error when it breaks.
+    #[new]
+    #[pyo3(signature = (handle, eof_message="connection closed by peer".to_owned(), error_prefix=String::new()))]
+    fn new(handle: i64, eof_message: String, error_prefix: String) -> PyResult<Self> {
+        // SAFETY: the caller detached the socket from its Python object, so it is ours.
+        let stream = unsafe { pump::tcp_from_raw(handle) }?;
+        let pump = Pump::spawn(stream.try_clone()?, "hwn-tcp")?;
+        Ok(TcpConnection {
+            writer: RwLock::new(Some(stream)),
+            pump,
+            closed: AtomicBool::new(false),
+            eof_message,
+            error_prefix,
+        })
+    }
+
+    /// Up to *numb* bytes, waiting at most *timeout* seconds (``None``: forever); ``b""`` on
+    /// timeout. Raises :class:`EOFError` once the connection is closed.
+    #[pyo3(signature = (numb, timeout=None))]
+    fn recv<'py>(
+        &self,
+        py: Python<'py>,
+        numb: usize,
+        timeout: Option<f64>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let t = pump::timeout_from_secs(timeout);
+        let got = py.detach(|| self.pump.recv(numb, t));
+        let got = got.map_err(|e| match e {
+            End::Error(msg) => End::Error(format!("{}{msg}", self.error_prefix)),
+            other => other,
+        });
+        recv_result(py, got, &self.eof_message, "connection closed")
+    }
+
+    /// Write all of *data*.
+    fn send(&self, py: Python<'_>, data: &[u8]) -> PyResult<()> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(PyEOFError::new_err("connection closed"));
+        }
+        py.detach(|| {
+            let guard = self.writer.read().unwrap_or_else(|e| e.into_inner());
+            match guard.as_ref() {
+                Some(s) => {
+                    let mut w: &TcpStream = s;
+                    w.write_all(data).map_err(|e| e.to_string())
+                }
+                None => Err("connection closed".to_owned()),
+            }
+        })
+        .map_err(|msg| PyEOFError::new_err(format!("{}{msg}", self.error_prefix)))
+    }
+
+    /// Shut the connection down and release the socket. Safe to call more than once.
+    fn close(&self, py: Python<'_>) {
+        self.closed.store(true, Ordering::SeqCst);
+        py.detach(|| {
+            if let Some(s) = self
+                .writer
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+            {
+                let _ = s.shutdown(Shutdown::Both);
+            }
+            self.pump.close();
+            self.writer
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+        });
+    }
+}
+
+/// The reading end of a pipe (a child's stdout), read by a background thread.
+#[pyclass(frozen, module = "hwntools._native")]
+struct PipeReader {
+    pump: Pump,
+    eof_message: String,
+}
+
+#[pymethods]
+impl PipeReader {
+    /// Read a duplicate of *handle* (a file descriptor, or a ``HANDLE`` on Windows); the
+    /// caller keeps and closes the original.
+    #[new]
+    fn new(handle: i64, eof_message: String) -> PyResult<Self> {
+        // SAFETY: the handle belongs to a live file object of the caller during this call.
+        let file = unsafe { pump::dup_pipe(handle) }?;
+        Ok(PipeReader {
+            pump: Pump::spawn(file, "hwn-pipe")?,
+            eof_message,
+        })
+    }
+
+    #[pyo3(signature = (numb, timeout=None))]
+    fn recv<'py>(
+        &self,
+        py: Python<'py>,
+        numb: usize,
+        timeout: Option<f64>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let t = pump::timeout_from_secs(timeout);
+        let got = py.detach(|| self.pump.recv(numb, t));
+        recv_result(py, got, &self.eof_message, &self.eof_message)
+    }
+
+    fn close(&self) {
+        self.pump.close();
+    }
+}
+
+// ---------------------------------------------------------------------- device helpers
+
+#[pyfunction]
+fn uboot_strip_echo<'py>(py: Python<'py>, data: &[u8], cmd: &[u8]) -> Bound<'py, PyBytes> {
+    PyBytes::new(py, &dev::uboot_strip_echo(data, cmd))
+}
+
+#[pyfunction]
+fn uboot_autoboot_banner(data: &[u8]) -> bool {
+    dev::uboot_autoboot_banner(data)
+}
+
+#[pyfunction]
+fn uboot_merge_bootargs(current: &str, extra: &str, replace_init: bool) -> String {
+    dev::uboot_merge_bootargs(current, extra, replace_init)
+}
+
+#[pyfunction]
+#[pyo3(signature = (name, value=None))]
+fn uboot_setenv_command(py: Python<'_>, name: &str, value: Option<&str>) -> PyResult<String> {
+    dev::uboot_setenv_command(name, value).map_err(|e| match e {
+        SetenvError::BadName => match PyString::new(py, name).repr() {
+            Ok(r) => PyValueError::new_err(format!("invalid env variable name {r}")),
+            Err(err) => err,
+        },
+        SetenvError::MultiLine => PyValueError::new_err("env values must be single-line"),
+    })
+}
+
+#[pyfunction]
+fn shell_classify(py: Python<'_>, output: &[u8]) -> &'static str {
+    py.detach(|| dev::shell_classify(output)).as_str()
+}
+
+#[pyfunction]
+fn shell_marker_command(tag: &str, cmd: &str) -> (String, String, String) {
+    dev::shell_marker_command(tag, cmd)
+}
+
+#[pyfunction]
+fn shell_marked_output<'py>(
+    py: Python<'py>,
+    blob: &[u8],
+    start: &[u8],
+) -> Option<Bound<'py, PyBytes>> {
+    py.detach(|| dev::shell_marked_output(blob, start))
+        .map(|b| PyBytes::new(py, &b))
+}
+
+#[pyfunction]
+fn shell_printf_escape(data: &[u8]) -> String {
+    dev::shell_printf_escape(data)
+}
+
+#[pyfunction]
+fn tcl_quote(arg: &str) -> String {
+    dev::tcl_quote(arg)
+}
+
+#[pyfunction]
+fn openocd_catch_command(command: &str) -> String {
+    dev::openocd_catch_command(command)
+}
+
+/// ``(True, result)`` or ``(False, stripped error message)``.
+#[pyfunction]
+fn openocd_catch_reply(reply: &str) -> (bool, String) {
+    match dev::openocd_catch_reply(reply) {
+        Ok(r) => (true, r.to_owned()),
+        Err(m) => (false, m.to_owned()),
+    }
+}
+
+#[pyfunction]
+fn openocd_reg_value(out: &str) -> Option<String> {
+    dev::openocd_reg_value(out).map(str::to_owned)
+}
+
+fn number_err(py: Python<'_>, e: NumberError) -> PyErr {
+    match e {
+        NumberError::Invalid(word) => match PyString::new(py, &word).repr() {
+            Ok(r) => PyValueError::new_err(format!("invalid literal for int() with base 0: {r}")),
+            Err(err) => err,
+        },
+        NumberError::Negative => PyOverflowError::new_err("can't convert negative int to unsigned"),
+        NumberError::TooBig => PyOverflowError::new_err("int too big to convert"),
+        NumberError::Missing(i) => PyKeyError::new_err(i),
+    }
+}
+
+#[pyfunction]
+fn openocd_read_memory<'py>(
+    py: Python<'py>,
+    out: &str,
+    step: usize,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let data = py
+        .detach(|| dev::openocd_read_memory(out, step))
+        .map_err(|e| number_err(py, e))?;
+    Ok(PyBytes::new(py, &data))
+}
+
+#[pyfunction]
+fn openocd_mem2array<'py>(
+    py: Python<'py>,
+    out: &str,
+    step: usize,
+    count: usize,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let data = py
+        .detach(|| dev::openocd_mem2array(out, step, count))
+        .map_err(|e| number_err(py, e))?;
+    Ok(PyBytes::new(py, &data))
+}
+
+#[pyfunction]
+fn openocd_write_memory(address: i128, data: &[u8], width: u32) -> PyResult<Vec<String>> {
+    dev::openocd_write_memory(address, data, width)
+        .ok_or_else(|| PyValueError::new_err("bad width or data length"))
+}
+
+/// ``(vendor, name, size in kB as digits, bus)`` for every chip flashrom reports.
+#[pyfunction]
+fn flashrom_chips(text: &str) -> Vec<(String, String, String, String)> {
+    dev::flashrom_chips(text)
+        .into_iter()
+        .map(|c| {
+            (
+                c.vendor.to_owned(),
+                c.name.to_owned(),
+                c.size_kb.to_owned(),
+                c.bus.to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[pyfunction]
+fn score_output(py: Python<'_>, data: &[u8]) -> f64 {
+    py.detach(|| dev::score_output(data))
+}
+
+#[pyfunction]
+fn looks_like_console(py: Python<'_>, data: &[u8], min_bytes: usize, min_printable: f64) -> bool {
+    py.detach(|| dev::looks_like_console(data, min_bytes, min_printable))
+}
+
+#[pyfunction]
+fn console_hex_view<'py>(py: Python<'py>, data: &[u8], col: usize) -> (Bound<'py, PyBytes>, usize) {
+    let (out, col) = dev::console_hex_view(data, col);
+    (PyBytes::new(py, &out), col)
+}
+
+#[pyfunction]
+fn console_timestamp_lines<'py>(
+    py: Python<'py>,
+    data: &[u8],
+    stamp: &[u8],
+    bol: bool,
+) -> (Bound<'py, PyBytes>, bool) {
+    let (out, bol) = dev::console_timestamp_lines(data, stamp, bol);
+    (PyBytes::new(py, &out), bol)
+}
+
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(shannon_entropy, m)?)?;
@@ -186,5 +703,41 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(parse_md_b, m)?)?;
     m.add_function(wrap_pyfunction!(parse_env, m)?)?;
     m.add("MAX_MATCHES", sig::MAX_MATCHES)?;
+    for f in [
+        wrap_pyfunction!(cyclic, m)?,
+        wrap_pyfunction!(cyclic_find, m)?,
+        wrap_pyfunction!(hexdump, m)?,
+        wrap_pyfunction!(xor, m)?,
+        wrap_pyfunction!(printable_ratio, m)?,
+        wrap_pyfunction!(safe_text, m)?,
+        wrap_pyfunction!(strip_telnet, m)?,
+        wrap_pyfunction!(uboot_strip_echo, m)?,
+        wrap_pyfunction!(uboot_autoboot_banner, m)?,
+        wrap_pyfunction!(uboot_merge_bootargs, m)?,
+        wrap_pyfunction!(uboot_setenv_command, m)?,
+        wrap_pyfunction!(shell_classify, m)?,
+        wrap_pyfunction!(shell_marker_command, m)?,
+        wrap_pyfunction!(shell_marked_output, m)?,
+        wrap_pyfunction!(shell_printf_escape, m)?,
+        wrap_pyfunction!(tcl_quote, m)?,
+        wrap_pyfunction!(openocd_catch_command, m)?,
+        wrap_pyfunction!(openocd_catch_reply, m)?,
+        wrap_pyfunction!(openocd_reg_value, m)?,
+        wrap_pyfunction!(openocd_read_memory, m)?,
+        wrap_pyfunction!(openocd_mem2array, m)?,
+        wrap_pyfunction!(openocd_write_memory, m)?,
+        wrap_pyfunction!(flashrom_chips, m)?,
+        wrap_pyfunction!(score_output, m)?,
+        wrap_pyfunction!(looks_like_console, m)?,
+        wrap_pyfunction!(console_hex_view, m)?,
+        wrap_pyfunction!(console_timestamp_lines, m)?,
+    ] {
+        m.add_function(f)?;
+    }
+    m.add_class::<RecvBuffer>()?;
+    m.add_class::<TelnetFilter>()?;
+    m.add_class::<TcpConnection>()?;
+    m.add_class::<PipeReader>()?;
+    m.add("PUMP_QUEUE_LIMIT", pump::QUEUE_LIMIT)?;
     Ok(())
 }

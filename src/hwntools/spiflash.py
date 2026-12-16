@@ -13,23 +13,18 @@ from __future__ import annotations
 
 import hashlib
 import os
-import re
 import subprocess
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import _native
 from .exceptions import HwnError, SafetyError, ToolNotFoundError
 from .log import log
 from .tools._common import which
 
 __all__ = ["FlashChip", "Flashrom", "FlashromError", "parse_flashrom_chips"]
-
-_FOUND_RE = re.compile(
-    r'Found (?P<vendor>[\w\s/().-]+?) flash chip "(?P<name>[^"]+)" '
-    r"\((?P<size>\d+) kB, (?P<bus>[^)]+)\)"
-)
 
 
 class FlashromError(HwnError):
@@ -47,11 +42,15 @@ class FlashChip:
 
 
 def parse_flashrom_chips(output: str) -> list[FlashChip]:
-    """Parse ``Found <vendor> flash chip "<name>" (<n> kB, SPI)`` lines."""
-    chips = []
-    for m in _FOUND_RE.finditer(output):
-        chips.append(FlashChip(m["vendor"].strip(), m["name"], int(m["size"]) * 1024, m["bus"]))
-    return chips
+    """Parse ``Found <vendor> flash chip "<name>" (<n> kB, SPI)`` lines (in Rust).
+
+    The vendor is made of letters, digits, ``_``, whitespace and ``/().-``; the size is
+    ASCII digits.
+    """
+    return [
+        FlashChip(vendor, name, int(size) * 1024, bus)
+        for vendor, name, size, bus in _native.flashrom_chips(output)
+    ]
 
 
 class Flashrom:

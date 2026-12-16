@@ -38,6 +38,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import IO, Any
 
+from . import _native
 from .exceptions import ReconnectedError
 from .tubes.tube import Tube
 
@@ -133,14 +134,8 @@ class Console:
     def _render(self, data: bytes) -> bytes:
         if not self.hex_view:
             return data
-        out = bytearray()
-        for b in data:
-            out += f"{b:02x} ".encode()
-            self._hex_col += 1
-            if self._hex_col == 16:
-                out += b"\r\n"
-                self._hex_col = 0
-        return bytes(out)
+        out, self._hex_col = _native.console_hex_view(data, self._hex_col)
+        return out
 
     def _log_write(self, data: bytes) -> None:
         if self._log is None or not data:
@@ -148,12 +143,9 @@ class Console:
         if not self.timestamps:
             self._log.write(data)
         else:
-            out = bytearray()
-            for line in data.splitlines(keepends=True):
-                if self._log_bol:
-                    out += f"[{_now()}] ".encode()
-                out += line
-                self._log_bol = line.endswith(b"\n")
+            out, self._log_bol = _native.console_timestamp_lines(
+                data, _now().encode(), self._log_bol
+            )
             self._log.write(out)
         self._log.flush()
 

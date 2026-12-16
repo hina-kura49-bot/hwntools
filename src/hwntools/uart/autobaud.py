@@ -18,6 +18,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from .. import _native
 from ..log import log
 from ..tubes.tube import Tube
 
@@ -55,43 +56,14 @@ COMMON_BAUDS: tuple[int, ...] = (
     1200,
 )
 
-_KEYWORDS = (
-    b"U-Boot",
-    b"Linux",
-    b"login",
-    b"BusyBox",
-    b"kernel",
-    b"boot",
-    b"root",
-    b"Starting",
-    b"Hit any key",
-    b"DRAM",
-    b"CPU",
-    b"=>",
-    b"#",
-    b"version",
-)
-
 
 def score_output(data: bytes) -> float:
     """Score how much *data* looks like a text console (0.0 .. ~1.2).
 
     Combines the printable-ASCII ratio, the share of real line breaks and bonus points for
-    typical boot-log words. Garbage from a wrong baud rate scores low.
+    typical boot-log words. Garbage from a wrong baud rate scores low. Computed in Rust.
     """
-    if not data:
-        return 0.0
-    printable = sum(1 for b in data if 0x20 <= b < 0x7F or b in (0x09, 0x0A, 0x0D))
-    ratio = printable / len(data)
-    letters = sum(1 for b in data if 0x41 <= b <= 0x5A or 0x61 <= b <= 0x7A or b == 0x20)
-    letter_ratio = letters / len(data)
-    lines = data.count(b"\n")
-    line_bonus = 0.05 if lines and len(data) / max(lines, 1) < 200 else 0.0
-    kw = sum(1 for k in _KEYWORDS if k in data)
-    kw_bonus = min(0.15, 0.03 * kw)
-    # Very short samples are unreliable.
-    weight = min(1.0, len(data) / 32)
-    return round((0.6 * ratio + 0.4 * letter_ratio) * weight + line_bonus + kw_bonus, 4)
+    return _native.score_output(bytes(data))
 
 
 #: Minimum sample size for :func:`looks_like_console` to trust a capture.
@@ -110,15 +82,7 @@ def looks_like_console(data: bytes) -> bool:
     Output read at a wrong baud rate is dominated by framing garbage (``0x00``, ``0x80``,
     ``0xf8``...), so a dozen clean bytes in a row practically never happen by accident.
     """
-    if len(data) < CLEAN_MIN_BYTES:
-        return False
-    printable = sum(1 for b in data if 0x20 <= b < 0x7F or b in (0x09, 0x0A, 0x0D))
-    if printable / len(data) < CLEAN_MIN_PRINTABLE:
-        return False
-    if b"\n" not in data and b"\r" not in data:
-        return False
-    letters = sum(1 for b in data if 0x41 <= b <= 0x5A or 0x61 <= b <= 0x7A)
-    return letters >= 3
+    return _native.looks_like_console(bytes(data), CLEAN_MIN_BYTES, CLEAN_MIN_PRINTABLE)
 
 
 @dataclass(frozen=True)
