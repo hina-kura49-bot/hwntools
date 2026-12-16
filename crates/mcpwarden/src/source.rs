@@ -6,9 +6,19 @@
 
 use crate::finding::{Finding, Location, Severity, excerpt};
 use regex::Regex;
+use std::collections::HashSet;
+use std::fmt;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use walkdir::WalkDir;
+
+/// Source files larger than this are not scanned (and reported as skipped). Hand-written
+/// server code is far smaller; bundles and generated files only produce noise.
+pub const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Lines longer than this are treated as generated code and not reported on.
+pub const MAX_LINE_BYTES: usize = 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Lang {
@@ -84,11 +94,27 @@ fn lang_of(path: &Path) -> Option<Lang> {
     if name.ends_with(".d.ts") || name.contains(".min.") {
         return None;
     }
+    lang_of_extension(path)
+}
+
+fn lang_of_extension(path: &Path) -> Option<Lang> {
     match path.extension()?.to_str()? {
         "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" => Some(Lang::Js),
         "py" => Some(Lang::Py),
         _ => None,
     }
+}
+
+/// A JS/TS/Python file that the directory walk leaves out: a test file or a minified
+/// bundle. (Type declarations hold no code and are not counted.)
+fn is_skipped_source(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    lang_of_extension(path).is_some()
+        && !name.ends_with(".d.ts")
+        && (name.contains(".min.") || is_test_file(path))
 }
 
 /// Identifiers that commonly carry tool or request input.
@@ -185,10 +211,12 @@ fn is_literal(arg: &str) -> bool {
         return true;
     }
     let first = a.chars().next().unwrap_or(' ');
+    // `a.len() >= 2`: a lone quote is both the first and the last character.
     let quoted = matches!(first, '\'' | '"')
+        && a.len() >= 2
         && a.ends_with(first)
         && !a[1..a.len().saturating_sub(1)].contains(first);
-    let template = first == '`' && a.ends_with('`') && !a.contains("${");
+    let template = first == '`' && a.len() >= 2 && a.ends_with('`') && !a.contains("${");
     let py_plain = (a.starts_with("r'")
         || a.starts_with("r\"")
         || a.starts_with("b'")
@@ -262,7 +290,7 @@ impl<'a> FileCtx<'a> {
     fn is_comment_at(&self, line: usize) -> bool {
         self.lines
             .get(line - 1)
-            .is_some_and(|l| is_comment(l, self.lang) || l.len() > 1000)
+            .is_some_and(|l| is_comment(l, self.lang) || l.len() > MAX_LINE_BYTES)
     }
 }
 
@@ -282,11 +310,12 @@ pub fn scan_file(path: &Path, text: &str) -> Vec<Finding> {
 
 fn command_injection(ctx: &mut FileCtx<'_>) {
     let text = ctx.text;
-    let mut hits: Vec<(usize, String)> = Vec::new();
-    let mut add = |ctx: &FileCtx<'_>, off: usize, msg: &str| {
+    let mut hits: Vec<(usize, &'static str)> = Vec::new();
+    let mut seen: HashSet<usize> = HashSet::new();
+    let mut add = |ctx: &FileCtx<'_>, off: usize, msg: &'static str| {
         let line = ctx.line(off);
-        if !ctx.is_comment_at(line) && !hits.iter().any(|(l, _)| *l == line) {
-            hits.push((line, msg.to_string()));
+        if !ctx.is_comment_at(line) && seen.insert(line) {
+            hits.push((line, msg));
         }
     };
     match ctx.lang {
@@ -332,7 +361,7 @@ fn command_injection(ctx: &mut FileCtx<'_>) {
         }
     }
     for (line, msg) in hits {
-        ctx.push("MCP101", Severity::High, line, msg);
+        ctx.push("MCP101", Severity::High, line, msg.to_string());
     }
 }
 
@@ -439,6 +468,7 @@ fn code_eval(ctx: &mut FileCtx<'_>) {
     };
     let text = ctx.text;
     let mut lines = Vec::new();
+    let mut seen: HashSet<usize> = HashSet::new();
     for cap in re.captures_iter(text) {
         if let Some(arg) = cap.get(1)
             && is_literal(arg.as_str())
@@ -446,7 +476,7 @@ fn code_eval(ctx: &mut FileCtx<'_>) {
             continue;
         }
         let line = ctx.line(cap.get(0).expect("match").start());
-        if !ctx.is_comment_at(line) && !lines.contains(&line) {
+        if !ctx.is_comment_at(line) && seen.insert(line) {
             lines.push(line);
         }
     }
@@ -460,13 +490,122 @@ fn code_eval(ctx: &mut FileCtx<'_>) {
     }
 }
 
+/// What a source scan looked at and what it left out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceScan {
+    pub findings: Vec<Finding>,
+    /// Files that were scanned.
+    pub files: usize,
+    /// Directories not entered because of their name (`node_modules`, `dist`, `tests`, ...).
+    pub skipped_dirs: usize,
+    /// Test, minified and declaration files that were not scanned.
+    pub skipped_files: usize,
+    /// Files larger than [`MAX_SOURCE_BYTES`].
+    pub oversized_files: usize,
+    /// Lines longer than [`MAX_LINE_BYTES`] in scanned files; nothing is reported on them.
+    pub long_lines: usize,
+}
+
+impl SourceScan {
+    /// One sentence about everything the heuristics did not look at, or `None` if they saw
+    /// all of it. Whoever wrote the scanned tree chooses its file names, so a reviewer should
+    /// know that `build/` or a 5000-character line was not examined.
+    pub fn skipped_summary(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        if self.skipped_dirs > 0 {
+            parts.push(format!(
+                "{} director{} skipped by name (node_modules, dist, build, tests, ...)",
+                self.skipped_dirs,
+                if self.skipped_dirs == 1 { "y" } else { "ies" }
+            ));
+        }
+        if self.skipped_files > 0 {
+            parts.push(format!(
+                "{} test or minified file(s) skipped",
+                self.skipped_files
+            ));
+        }
+        if self.oversized_files > 0 {
+            parts.push(format!(
+                "{} file(s) larger than {} MiB skipped",
+                self.oversized_files,
+                MAX_SOURCE_BYTES / (1024 * 1024)
+            ));
+        }
+        if self.long_lines > 0 {
+            parts.push(format!(
+                "{} line(s) longer than {MAX_LINE_BYTES} characters ignored",
+                self.long_lines
+            ));
+        }
+        (!parts.is_empty()).then(|| {
+            format!(
+                "source heuristics (MCP1xx) did not cover everything: {}",
+                parts.join(", ")
+            )
+        })
+    }
+}
+
+/// Why a file was not read.
+#[derive(Debug)]
+enum ReadError {
+    TooLarge,
+    Io(std::io::Error),
+}
+
+impl fmt::Display for ReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ReadError::TooLarge => write!(
+                f,
+                "file is larger than {} MiB",
+                MAX_SOURCE_BYTES / (1024 * 1024)
+            ),
+            ReadError::Io(e) => e.fmt(f),
+        }
+    }
+}
+
+/// Read a source file, refusing more than [`MAX_SOURCE_BYTES`] (also when the size grows
+/// while reading or cannot be known up front).
+fn read_source(path: &Path) -> Result<String, ReadError> {
+    let file = std::fs::File::open(path).map_err(ReadError::Io)?;
+    let mut text = String::new();
+    file.take(MAX_SOURCE_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(ReadError::Io)?;
+    if text.len() as u64 > MAX_SOURCE_BYTES {
+        return Err(ReadError::TooLarge);
+    }
+    Ok(text)
+}
+
+fn count_long_lines(text: &str) -> usize {
+    text.lines().filter(|l| l.len() > MAX_LINE_BYTES).count()
+}
+
 /// Walk a directory (or take a single file) and scan every supported source file.
 pub fn scan_path(root: &Path) -> std::io::Result<(Vec<Finding>, usize)> {
-    let mut findings = Vec::new();
-    let mut files = 0;
+    scan_tree(root).map(|s| (s.findings, s.files))
+}
+
+/// Like [`scan_path`], and also counts what was skipped.
+pub fn scan_tree(root: &Path) -> std::io::Result<SourceScan> {
+    let mut scan = SourceScan::default();
     if root.is_file() {
-        let text = std::fs::read_to_string(root)?;
-        return Ok((scan_file(root, &text), 1));
+        let text = match read_source(root) {
+            Ok(text) => text,
+            Err(ReadError::TooLarge) => {
+                scan.oversized_files = 1;
+                return Ok(scan);
+            }
+            Err(ReadError::Io(e)) => return Err(e),
+        };
+        scan.long_lines = count_long_lines(&text);
+        scan.findings = scan_file(root, &text);
+        scan.files = 1;
+        return Ok(scan);
     }
     if !root.is_dir() {
         return Err(std::io::Error::new(
@@ -474,37 +613,64 @@ pub fn scan_path(root: &Path) -> std::io::Result<(Vec<Finding>, usize)> {
             format!("{}: no such file or directory", root.display()),
         ));
     }
+    let mut skipped_dirs = 0;
     let walker = WalkDir::new(root)
         .follow_links(false)
         .into_iter()
         .filter_entry(|e| {
-            e.depth() == 0
-                || !(e.file_type().is_dir()
-                    && e.file_name()
-                        .to_str()
-                        .is_some_and(|n| SKIP_DIRS.contains(&n)))
+            let skip = e.depth() > 0
+                && e.file_type().is_dir()
+                && e.file_name()
+                    .to_str()
+                    .is_some_and(|n| SKIP_DIRS.contains(&n));
+            if skip {
+                skipped_dirs += 1;
+            }
+            !skip
         });
-    let mut paths: Vec<PathBuf> = walker
-        .filter_map(Result::ok)
-        .filter(|e| {
-            e.file_type().is_file() && lang_of(e.path()).is_some() && !is_test_file(e.path())
-        })
-        .map(|e| e.into_path())
-        .collect();
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for entry in walker.filter_map(Result::ok) {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        if lang_of(path).is_some() && !is_test_file(path) {
+            paths.push(entry.into_path());
+        } else if is_skipped_source(path) {
+            scan.skipped_files += 1;
+        }
+    }
+    scan.skipped_dirs = skipped_dirs;
     paths.sort();
     for path in paths {
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
+        let text = match read_source(&path) {
+            Ok(text) => text,
+            Err(ReadError::TooLarge) => {
+                scan.oversized_files += 1;
+                continue;
+            }
+            Err(ReadError::Io(_)) => continue,
         };
-        files += 1;
-        findings.extend(scan_file(&path, &text));
+        scan.files += 1;
+        scan.long_lines += count_long_lines(&text);
+        scan.findings.extend(scan_file(&path, &text));
     }
-    Ok((findings, files))
+    Ok(scan)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lone_quote_is_not_a_literal_and_does_not_panic() {
+        for a in ["'", "\"", "`", " ' ", "r'", "b\""] {
+            let _ = is_literal(a);
+        }
+        assert!(!is_literal("'"));
+        assert!(is_literal("''"));
+        assert!(!scan_file(Path::new("a.js"), "exec(')\n").is_empty());
+    }
 
     #[test]
     fn literal_detection() {
