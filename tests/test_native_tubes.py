@@ -81,3 +81,44 @@ def test_cyclic_edge_cases() -> None:
     seq = cyclic(alphabet=b"abc", n=3)
     assert cyclic_find(seq[5:7], alphabet=b"abc", n=3) == -1  # shorter than n: not a window
     assert cyclic_find(seq[5:8], alphabet=b"abc", n=3) == 5
+
+
+def test_remote_sock_is_a_deprecated_handle_on_the_same_connection() -> None:
+    """``remote.sock`` stays for one release: a duplicate of the tube's socket, for options."""
+    srv = socket.create_server(("127.0.0.1", 0))
+    r = remote("127.0.0.1", srv.getsockname()[1], timeout=2, quiet=True)
+    s, _ = srv.accept()
+    try:
+        with pytest.warns(DeprecationWarning, match="remote.sock"):
+            sock = r.sock
+        assert sock.getpeername() == srv.getsockname()
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        assert sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY) != 0
+        with pytest.warns(DeprecationWarning, match="remote.sock"):
+            assert r.sock is sock  # one duplicate per tube
+        r.send(b"still works\n")  # the tube keeps its own handle
+        assert s.recv(32) == b"still works\n"
+    finally:
+        r.close()
+    assert sock.fileno() == -1  # closed with the tube
+    assert s.recv(1) == b""  # and the peer sees the end of the connection
+    s.close()
+    srv.close()
+
+
+def test_openocd_sock_is_a_deprecated_handle_on_the_same_connection() -> None:
+    from hwntools.openocd import OpenOCD
+
+    srv = socket.create_server(("127.0.0.1", 0))
+    c = OpenOCD(port=srv.getsockname()[1], timeout=2)
+    s, _ = srv.accept()
+    try:
+        with pytest.warns(DeprecationWarning, match="OpenOCD.sock"):
+            sock = c.sock
+        assert sock.getpeername() == srv.getsockname()
+    finally:
+        c.close()
+    assert sock.fileno() == -1
+    assert s.recv(1) == b""
+    s.close()
+    srv.close()

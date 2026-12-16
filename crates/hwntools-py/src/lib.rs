@@ -612,6 +612,19 @@ fn recv_result<'py>(
     }
 }
 
+#[cfg(unix)]
+fn raw_handle(s: &TcpStream) -> i64 {
+    use std::os::fd::AsRawFd;
+    i64::from(s.as_raw_fd())
+}
+
+#[cfg(windows)]
+fn raw_handle(s: &TcpStream) -> i64 {
+    use std::os::windows::io::AsRawSocket;
+    // SOCKET values fit in 63 bits in practice; Python's socket.dup takes the same int.
+    s.as_raw_socket() as i64
+}
+
 /// A connected TCP socket, read by a background thread.
 #[pyclass(frozen, module = "hwntools._native")]
 struct TcpConnection {
@@ -676,6 +689,16 @@ impl TcpConnection {
             }
         })
         .map_err(|msg| PyEOFError::new_err(format!("{}{msg}", self.error_prefix)))
+    }
+
+    /// The OS handle of the socket (a file descriptor, or a ``SOCKET`` on Windows), for
+    /// ``socket.dup``. Raises :class:`OSError` once the connection is closed.
+    fn fileno(&self) -> PyResult<i64> {
+        let guard = self.writer.read().unwrap_or_else(|e| e.into_inner());
+        match guard.as_ref() {
+            Some(s) => Ok(raw_handle(s)),
+            None => Err(PyOSError::new_err("connection closed")),
+        }
     }
 
     /// Shut the connection down and release the socket. Safe to call more than once.

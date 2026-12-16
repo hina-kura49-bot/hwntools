@@ -7,6 +7,7 @@ core, which reads it on a background thread and writes to it without holding the
 from __future__ import annotations
 
 import socket
+import warnings
 
 from .. import _native
 from ..log import log
@@ -57,6 +58,18 @@ class remote(Tube):  # noqa: N801 - pwntools naming
         sock.setblocking(True)
         self._conn = _native.TcpConnection(sock.detach())
         self._telnet = _native.TelnetFilter()
+        self._sock_dup: socket.socket | None = None
+
+    @property
+    def sock(self) -> socket.socket:
+        """Deprecated: a duplicate of the connection's socket, to be removed in the next release.
+
+        It is the same connection, so options (``setsockopt``) and ``getpeername`` work, but
+        the tube reads the socket itself: reading from this one takes data away from the tube.
+        Use :meth:`send` and :meth:`recv` for data. It is closed with the tube.
+        """
+        self._sock_dup = duplicate_socket(self._conn, self._sock_dup, "remote.sock")
+        return self._sock_dup
 
     @staticmethod
     def _strip_iac(data: bytes) -> bytes:
@@ -75,4 +88,22 @@ class remote(Tube):  # noqa: N801 - pwntools naming
         self._conn.send(data)
 
     def _close(self) -> None:
+        if self._sock_dup is not None:
+            self._sock_dup.close()
         self._conn.close()
+
+
+def duplicate_socket(
+    conn: _native.TcpConnection, current: socket.socket | None, name: str
+) -> socket.socket:
+    """The deprecated ``.sock`` attribute: one duplicate of *conn*'s socket per owner."""
+    warnings.warn(
+        f"{name} is deprecated and will be removed in the next release: the connection is "
+        "read in the Rust core, so reading from this socket takes data away from it. "
+        "Use it only for socket options.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+    if current is None or current.fileno() == -1:
+        current = socket.socket(fileno=socket.dup(conn.fileno()))
+    return current

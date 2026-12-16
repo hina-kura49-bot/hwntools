@@ -65,8 +65,8 @@ connected devices as hostile input.
   `Tube.buffer` is now a Rust receive buffer (`hwntools._native.RecvBuffer`) that compares equal
   to `bytes` and supports `len()`, `bytes()`, `in` and slicing; the delimiter search and
   `max_buffer` live there. `remote` and `process` read through a background thread in Rust (TCP
-  socket and stdout pipe) with a bounded queue, without holding the GIL; `remote.sock` is gone
-  and `remote.from_socket()` takes the socket over. `recvregex()` still matches with Python's
+  socket and stdout pipe) with a bounded queue, without holding the GIL;
+  `remote.from_socket()` takes the socket over. `recvregex()` still matches with Python's
   `re`, and the loops around `_recv_raw()` stay in Python so that `SimTube` and other Python
   tubes work as before; serial ports stay on pyserial. `cyclic`/`cyclic_find` (about 50-130x
   faster), `hexdump`, `xor` (about 60x), `printable_ratio`, `safe_text`, the autobaud score,
@@ -88,6 +88,12 @@ connected devices as hostile input.
 - The "tool not installed" message says whether the tool should have come with hwntools on this
   platform, and points `cargo install` at this repository
   (`cargo install --git https://github.com/reflex-hs/hwntools fwsift`).
+
+### Deprecated
+- `remote.sock` and `OpenOCD.sock` now return a duplicate of the connection's socket and warn
+  with `DeprecationWarning`; they will be removed in the next release. Socket options and
+  `getpeername()` work on it, but reading from it takes data away from the tube, which reads the
+  socket in Rust. The duplicate is closed with the tube.
 
 ### Fixed
 - `remote(strip_telnet=True)` removes a Telnet IAC sequence that arrives split across two reads

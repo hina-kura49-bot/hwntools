@@ -23,6 +23,7 @@ from pathlib import Path
 from . import _native
 from .exceptions import HwnError, HwnTimeoutError, SafetyError
 from .log import log
+from .tubes.remote import duplicate_socket
 
 __all__ = ["OpenOCD", "OpenOCDError"]
 
@@ -62,6 +63,17 @@ class OpenOCD:
         )
         self._buf = _native.RecvBuffer()
         self._has_read_memory: bool | None = None
+        self._sock_dup: socket.socket | None = None
+
+    @property
+    def sock(self) -> socket.socket:
+        """Deprecated: a duplicate of the RPC socket, to be removed in the next release.
+
+        Use it only for socket options; reading from it takes replies away from
+        :meth:`raw`. It is closed with the connection.
+        """
+        self._sock_dup = duplicate_socket(self._conn, self._sock_dup, "OpenOCD.sock")
+        return self._sock_dup
 
     # ------------------------------------------------------------------ transport
     def raw(self, command: str, timeout: float | None = None) -> str:
@@ -95,6 +107,8 @@ class OpenOCD:
 
     def close(self) -> None:
         """Close the RPC connection (OpenOCD keeps running)."""
+        if self._sock_dup is not None:
+            self._sock_dup.close()
         self._conn.close()
 
     def __enter__(self) -> OpenOCD:
