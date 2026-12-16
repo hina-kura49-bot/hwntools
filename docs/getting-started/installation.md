@@ -11,7 +11,8 @@ pip install "hwntools[serial]"  # + pyserial for real serial ports
 The Python API (tubes over TCP and processes, the U-Boot and Linux shell helpers, the OpenOCD
 client, firmware analysis and the utilities) sits on a Rust core, `hwntools._native`, built
 from [`crates/hwntools-core`](https://github.com/reflex-hs/hwntools/tree/main/crates/hwntools-core).
-It does the data processing (signature scans, entropy, CRCs, console parsing so far) and comes
+It does the data processing (signature scans, entropy, CRCs, console and reply parsing, the
+tube receive buffer, the TCP and process transports, the utilities) and comes
 compiled inside the wheels for Linux (x86_64/aarch64, glibc and musl), macOS and Windows x86_64,
 one wheel per platform for every Python from 3.10. On other platforms pip builds it from the
 source distribution, which needs a [Rust toolchain](https://rustup.rs) (1.88 or newer). There

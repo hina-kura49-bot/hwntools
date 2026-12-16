@@ -1,11 +1,17 @@
-"""Byte helpers: hexdump, xor, hex/base64 conversion, chunking."""
+"""Byte helpers: hexdump, xor, hex/base64 conversion, chunking.
+
+``hexdump``, ``xor``, ``printable_ratio`` and ``safe_text`` run in Rust (``hwntools._native``).
+The hex and base64 helpers are the C codecs of the standard library, and ``chunks`` slices
+lazily, so they stay here.
+"""
 
 from __future__ import annotations
 
 import base64
 import binascii
-import re
 from collections.abc import Iterator
+
+from .. import _native
 
 __all__ = [
     "b64d",
@@ -19,9 +25,6 @@ __all__ = [
     "xor",
 ]
 
-# Printable ASCII (0x20-0x7E) maps to itself; every other byte becomes ".".
-_ASCII_TABLE = bytes(b if 0x20 <= b < 0x7F else 0x2E for b in range(256))
-
 
 def hexdump(data: bytes, base: int = 0, width: int = 16, skip_repeats: bool = True) -> str:
     """Return a classic ``xxd``-like hexdump of *data*.
@@ -30,34 +33,7 @@ def hexdump(data: bytes, base: int = 0, width: int = 16, skip_repeats: bool = Tr
     """
     if width < 1:
         raise ValueError("width must be >= 1")
-    lines: list[str] = []
-    prev: bytes | None = None
-    starred = False
-    addr_width = max(8, len(f"{base + len(data):x}"))
-    for off in range(0, len(data), width):
-        row = data[off : off + width]
-        if skip_repeats and row == prev and len(row) == width:
-            if not starred:
-                lines.append("*")
-                starred = True
-            continue
-        starred = False
-        prev = row
-        if width > 8:
-            half = width // 2
-            if len(row) > half:
-                hexpart = row[:half].hex(" ") + "  " + row[half:].hex(" ")
-            else:
-                # Keep the two-space group separator, as before, even when the
-                # short last row does not reach the second group.
-                hexpart = row.hex(" ") + "  "
-        else:
-            hexpart = row.hex(" ")
-        pad = width * 3 + (1 if width > 8 else 0) - 1
-        text = row.translate(_ASCII_TABLE).decode("ascii")
-        lines.append(f"{base + off:0{addr_width}x}  {hexpart:<{pad}}  |{text}|")
-    lines.append(f"{base + len(data):0{addr_width}x}")
-    return "\n".join(lines)
+    return _native.hexdump(bytes(data), base, width, skip_repeats)
 
 
 def xor(*args: bytes | str | int, cut: str = "max") -> bytes:
@@ -76,20 +52,7 @@ def xor(*args: bytes | str | int, cut: str = "max") -> bytes:
             parts.append(a.encode("latin-1"))
         else:
             parts.append(bytes(a))
-    if any(not p for p in parts):
-        raise ValueError("xor() arguments must not be empty")
-    lengths = [len(p) for p in parts]
-    size = {"max": max(lengths), "min": min(lengths), "left": lengths[0], "right": lengths[-1]}.get(
-        cut
-    )
-    if size is None:
-        raise ValueError("cut must be one of max, min, left, right")
-    out = bytearray(size)
-    for p in parts:
-        n = len(p)
-        for i in range(size):
-            out[i] ^= p[i % n]
-    return bytes(out)
+    return _native.xor(parts, cut)
 
 
 def enhex(data: bytes) -> str:
@@ -129,14 +92,7 @@ def chunks(data: bytes, size: int) -> Iterator[bytes]:
 
 def printable_ratio(data: bytes) -> float:
     """Fraction of bytes that are printable ASCII or common whitespace (0.0 for empty)."""
-    if not data:
-        return 0.0
-    good = sum(1 for b in data if 0x20 <= b < 0x7F or b in (0x09, 0x0A, 0x0D))
-    return good / len(data)
-
-
-# C0 and C1 controls (ESC, BEL, CR, CSI, ...), DEL, bidi overrides/isolates and lone surrogates.
-_UNSAFE = re.compile("[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
+    return _native.printable_ratio(bytes(data))
 
 
 def safe_text(text: str, keep: str = "") -> str:
@@ -148,11 +104,7 @@ def safe_text(text: str, keep: str = "") -> str:
     ``\\xNN``; bidirectional overrides and lone surrogates by ``\\uNNNN``. Characters listed
     in *keep* (e.g. ``"\\n\\t"``) are left alone. Other text, including non-ASCII, is unchanged.
     """
-
-    def escape(m: re.Match[str]) -> str:
-        ch = m.group()
-        if ch in keep:
-            return ch
-        return f"\\x{ord(ch):02x}" if ord(ch) < 0x100 else f"\\u{ord(ch):04x}"
-
-    return _UNSAFE.sub(escape, text)
+    out = _native.safe_text(
+        text.encode("utf-8", "surrogatepass"), keep.encode("utf-8", "surrogatepass")
+    )
+    return out.decode("utf-8", "surrogatepass")

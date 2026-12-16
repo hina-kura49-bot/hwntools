@@ -105,7 +105,7 @@ for you. The log shows what happened:
 from hwntools import remote, process
 
 io = remote("10.0.0.5", 3001)                       # ser2net raw port
-io = remote("10.0.0.5", 23, strip_telnet=True)      # drop basic telnet IAC sequences
+io = remote("10.0.0.5", 23, strip_telnet=True)      # drop telnet IAC sequences
 io = process(["picocom", "-b", "115200", "/dev/ttyUSB0"])
 ```
 

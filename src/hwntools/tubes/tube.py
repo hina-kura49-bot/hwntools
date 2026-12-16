@@ -8,7 +8,10 @@ Subclasses implement three primitives:
 * ``_close()``
 
 Everything else (``recvuntil``, ``sendlineafter``, ``interactive`` ...) is built on top.
-Like pwntools, receive helpers return ``b""`` on timeout and keep any partial data in the
+The receive buffer, its limit and the delimiter search are in Rust
+(:class:`hwntools._native.RecvBuffer`); the loops that call ``_recv_raw`` stay here so that
+subclasses written in Python (such as :class:`~hwntools.sim.SimTube`) keep working. Like
+pwntools, receive helpers return ``b""`` on timeout and keep any partial data in the
 buffer, so nothing is lost. Pass ``strict=True`` (or use :meth:`Tube.expect`) to raise
 :class:`~hwntools.exceptions.HwnTimeoutError` instead.
 """
@@ -25,6 +28,7 @@ from collections.abc import Iterable, Sequence
 from types import TracebackType
 from typing import IO
 
+from .. import _native
 from ..context import context
 from ..exceptions import BufferLimitError, HwnTimeoutError
 from ..log import log
@@ -70,7 +74,9 @@ class Tube(ABC):
     max_buffer: int | None = 256 * 1024 * 1024
 
     def __init__(self, timeout: float | None = None, newline: bytes | None = None) -> None:
-        self.buffer = bytearray()
+        #: Received bytes nothing has read yet. Compares equal to ``bytes`` with the same
+        #: content; ``len()``, ``bytes()``, ``in`` and slicing work as on ``bytes``.
+        self.buffer = _native.RecvBuffer()
         self._timeout = timeout
         self.newline = newline if newline is not None else context.newline
         self.closed = False
@@ -116,22 +122,19 @@ class Tube(ABC):
             for line in hexdump(data).splitlines():
                 log.debug("    %s", line)
         limit = self.max_buffer
-        if limit is not None and len(self.buffer) + len(data) > limit:
+        if not self.buffer.push(data, limit):
             raise BufferLimitError(
                 f"the peer sent more than {limit} bytes that nothing has read yet; "
                 "set tube.max_buffer to allow more"
             )
-        self.buffer += data
         return True
 
     def unrecv(self, data: bytes) -> None:
         """Push *data* back to the front of the receive buffer."""
-        self.buffer[0:0] = data
+        self.buffer.unrecv(bytes(data))
 
     def _take(self, n: int) -> bytes:
-        out = bytes(self.buffer[:n])
-        del self.buffer[:n]
-        return out
+        return self.buffer.take(max(0, n))
 
     # ------------------------------------------------------------------ receiving
     def recv(self, numb: int = 4096, timeout: object = _DEFAULT) -> bytes:
@@ -170,14 +173,8 @@ class Tube(ABC):
         with self._lock:
             dl = _Deadline(self._resolve(timeout))
             searched = 0
-            longest = max(len(d) for d in dlist)
             while True:
-                best: tuple[int, int] | None = None
-                start = max(0, searched - longest + 1)
-                for d in dlist:
-                    idx = self.buffer.find(d, start)
-                    if idx != -1 and (best is None or idx < best[0]):
-                        best = (idx, len(d))
+                best = self.buffer.find(dlist, searched)
                 if best is not None:
                     idx, dlen = best
                     data = self._take(idx + dlen)
@@ -185,7 +182,7 @@ class Tube(ABC):
                 searched = len(self.buffer)
                 if dl.expired() or (not self._fill(dl.remaining()) and dl.expired()):
                     if strict:
-                        tail = bytes(self.buffer[-200:])
+                        tail = self.buffer.tail(200)
                         raise HwnTimeoutError(
                             f"timed out waiting for {dlist!r}; buffered: {tail!r}"
                         )
@@ -200,17 +197,17 @@ class Tube(ABC):
         """Receive until *regex* matches the buffer; consume through the match end.
 
         Returns the match object (positions are relative to the consumed data) or ``None``.
+        The pattern is matched by Python's :mod:`re` on a copy of the buffer, so any pattern
+        that works with ``re.search`` works here.
         """
         pat = regex if isinstance(regex, re.Pattern) else re.compile(_b(regex))
         with self._lock:
             dl = _Deadline(self._resolve(timeout))
             while True:
-                # Search the buffer in place; copy it once, on a match, so that the match
-                # object keeps a stable ``.string`` after the data is consumed.
-                m = pat.search(self.buffer)
+                # The buffer lives in Rust: search a copy of it, which also gives the match
+                # object a stable ``.string`` after the data is consumed.
+                m = pat.search(bytes(self.buffer))
                 if m is not None:
-                    m = pat.search(bytes(self.buffer))
-                    assert m is not None
                     self._take(m.end())
                     return m
                 before = len(self.buffer)

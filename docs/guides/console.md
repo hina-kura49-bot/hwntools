@@ -2,7 +2,7 @@
 
 `hwn console` is a small serial terminal, in the spirit of `miniterm` and `picocom`, with one
 thing they do not do by default: it keeps a **session log** you can attach to a report. It is
-pure Python, works on Linux, macOS and Windows, and talks to anything hwntools can open: a
+written in Python on top of the hwntools Rust core, works on Linux, macOS and Windows, and talks to anything hwntools can open: a
 serial port, a pyserial URL, a ser2net bridge (`tcp:HOST:PORT`) or the simulator.
 
 ```console

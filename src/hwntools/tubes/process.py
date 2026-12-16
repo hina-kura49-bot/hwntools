@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import contextlib
 import os
-import queue
 import subprocess
-import threading
 from collections.abc import Mapping, Sequence
 
+from .. import _native
 from ..log import log
 from .tube import Tube
 
@@ -18,7 +17,8 @@ __all__ = ["process"]
 class process(Tube):  # noqa: N801 - pwntools naming
     """Spawn *argv* with pipes for stdin/stdout (stderr merged into stdout by default).
 
-    Reading uses a background thread, so it works the same on POSIX and Windows.
+    The child's output is read by a background thread in the Rust core, so reading works the
+    same on POSIX and Windows and does not hold the GIL.
     """
 
     def __init__(
@@ -47,62 +47,20 @@ class process(Tube):  # noqa: N801 - pwntools naming
             bufsize=0,
         )
         self.pid = self.proc.pid
-        self._q: queue.Queue[bytes | None] = queue.Queue()
-        self._eof = False
-        self._leftover = b""
-        self._reader = threading.Thread(target=self._pump, name=f"hwn-proc-{self.pid}", daemon=True)
-        self._reader.start()
+        assert self.proc.stdout is not None
+        fd = self.proc.stdout.fileno()
+        if os.name == "nt":  # pragma: no cover - Windows only
+            import msvcrt  # type: ignore[import-not-found,unused-ignore]
+
+            handle = msvcrt.get_osfhandle(fd)  # type: ignore[attr-defined,unused-ignore]
+        else:
+            handle = fd
+        self._reader = _native.PipeReader(handle, "process output closed")
         if not quiet:
             log.info("Started process %r (pid %d)", argv, self.pid)
 
-    def _pump(self) -> None:
-        assert self.proc.stdout is not None
-        fd = self.proc.stdout.fileno()
-        while True:
-            try:
-                data = os.read(fd, 4096)
-            except OSError:
-                data = b""
-            if not data:
-                self._q.put(None)
-                return
-            self._q.put(data)
-
     def _recv_raw(self, numb: int, timeout: float | None) -> bytes:
-        if self._leftover:
-            blob, self._leftover = self._leftover[:numb], self._leftover[numb:]
-            return blob
-        if self._eof:
-            raise EOFError("process output closed")
-        try:
-            data = (
-                self._q.get(timeout=timeout)
-                if timeout is None or timeout > 0
-                else self._q.get_nowait()
-            )
-        except queue.Empty:
-            return b""
-        if data is None:
-            self._eof = True
-            raise EOFError("process output closed")
-        # Coalesce whatever else is already queued.
-        parts = [data]
-        size = len(data)
-        while size < numb:
-            try:
-                more = self._q.get_nowait()
-            except queue.Empty:
-                break
-            if more is None:
-                self._q.put(None)
-                break
-            parts.append(more)
-            size += len(more)
-        blob = b"".join(parts)
-        if len(blob) > numb:
-            self._leftover = blob[numb:]
-            blob = blob[:numb]
-        return blob
+        return self._reader.recv(numb, timeout)
 
     def _send_raw(self, data: bytes) -> None:
         if self.proc.stdin is None or self.proc.stdin.closed:
@@ -131,6 +89,7 @@ class process(Tube):  # noqa: N801 - pwntools naming
         self.proc.kill()
 
     def _close(self) -> None:
+        self._reader.close()
         if self.proc.poll() is None:
             self.proc.terminate()
             try:

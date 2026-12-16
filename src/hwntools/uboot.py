@@ -1,5 +1,10 @@
 """Drive a U-Boot console: stop autoboot, run commands, read env, dump memory with ``md.b``.
 
+The helper drives a tube, so it stays in Python; the text handling (``md.b`` and
+``printenv`` parsing, echo removal, ``setenv`` quoting, ``bootargs`` merging, autoboot
+banner detection) is in Rust. Prompts are matched with Python's :mod:`re`, because
+:data:`DEFAULT_PROMPTS` and the *prompts* argument are Python regexes.
+
 Example::
 
     from hwntools import *
@@ -23,6 +28,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from . import _native
 from .context import context
 from .exceptions import HwnError, HwnTimeoutError, ParseError, ReconnectedError, SafetyError
 from .log import log
@@ -46,8 +52,6 @@ DEFAULT_PROMPTS: tuple[bytes, ...] = (
     rb"hisilicon\s?# $",
     rb"\w+>\s?$",
 )
-
-_AUTOBOOT = re.compile(rb"(?i)(hit any key|press any key|autoboot in|stop autoboot)")
 
 
 class UBoot:
@@ -137,7 +141,7 @@ class UBoot:
         with log.progress("Interrupting U-Boot autoboot") as p:
             if wait_banner:
                 p.status("waiting for autoboot banner")
-                while not _AUTOBOOT.search(bytes(seen)):
+                while not _native.uboot_autoboot_banner(bytes(seen)):
                     if time.monotonic() >= deadline:
                         raise HwnTimeoutError("no autoboot banner seen")
                     seen += self.tube.recv(4096, timeout=0.1)
@@ -241,11 +245,7 @@ class UBoot:
 
     @staticmethod
     def _strip_echo(data: bytes, cmd: str) -> bytes:
-        data = data.replace(b"\r\n", b"\n").replace(b"\r", b"")
-        first, sep, rest = data.partition(b"\n")
-        if first.strip() == cmd.encode("latin-1").strip() or not sep:
-            data = rest if sep else b""
-        return data
+        return _native.uboot_strip_echo(data, cmd.encode("latin-1"))
 
     def version(self) -> str:
         """Return the output of U-Boot's ``version`` command."""
@@ -263,15 +263,8 @@ class UBoot:
 
     def setenv(self, name: str, value: str | None) -> None:
         """Set (or with ``None`` delete) a variable in RAM. Use :meth:`saveenv` to persist."""
-        if not re.fullmatch(r"[A-Za-z0-9_.\-]+", name):
-            raise ValueError(f"invalid env variable name {name!r}")
-        if value is None:
-            self.run(f"setenv {name}")
-            return
-        if "\n" in value or "\r" in value:
-            raise ValueError("env values must be single-line")
-        # Quote so that ';' inside bootcmd-like values is stored, not executed.
-        self.run(f"setenv {name} '{value}'" if "'" not in value else f'setenv {name} "{value}"')
+        # Quoted so that ';' inside bootcmd-like values is stored, not executed.
+        self.run(_native.uboot_setenv_command(name, value))
 
     def saveenv(self, force: bool = False) -> str:
         """Persist the environment to flash. Destructive: requires ``force=True``."""
@@ -292,14 +285,7 @@ class UBoot:
         ``replace_init`` is true. Returns the new bootargs.
         """
         current = self.getenv("bootargs") or ""
-        args = current.split()
-        new_args = extra.split()
-        if replace_init and any(a.startswith("init=") for a in new_args):
-            args = [a for a in args if not a.startswith("init=")]
-        for a in new_args:
-            if a not in args:
-                args.append(a)
-        value = " ".join(args)
+        value = _native.uboot_merge_bootargs(current, extra, replace_init)
         self.setenv("bootargs", value)
         log.info("bootargs = %s", value)
         if boot:
