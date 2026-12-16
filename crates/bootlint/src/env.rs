@@ -259,44 +259,125 @@ pub fn parse_binary(data: &[u8], opts: BinOptions) -> Result<Env> {
     )
 }
 
-/// Expand `${name}` and `$name` references using the environment.
-pub fn expand(s: &str, vars: &BTreeMap<String, String>, depth: usize) -> String {
-    if depth == 0 || !s.contains('$') {
-        return s.to_string();
-    }
-    let mut out = String::with_capacity(s.len());
-    let b = s.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'$' {
-            let (name, next) = if b.get(i + 1) == Some(&b'{') {
-                match s[i + 2..].find('}') {
-                    Some(end) => (&s[i + 2..i + 2 + end], i + 3 + end),
-                    None => ("", i + 1),
-                }
-            } else {
-                let end = s[i + 1..]
-                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                    .map(|e| i + 1 + e)
-                    .unwrap_or(s.len());
-                (&s[i + 1..end], end)
-            };
-            if let Some(v) = vars.get(name).filter(|_| !name.is_empty()) {
-                out.push_str(&expand(v, vars, depth - 1));
-                i = next;
-                continue;
+/// Longest result of expanding one value.
+pub const MAX_EXPANDED_LEN: usize = 64 * 1024;
+/// Variable substitutions performed while expanding one value.
+pub const MAX_EXPANSION_STEPS: usize = 4096;
+/// Bytes produced by expansion for one whole environment.
+pub const MAX_EXPANDED_TOTAL: usize = 16 * 1024 * 1024;
+
+/// Limits for expanding one value. Nested references multiply: eight levels that each
+/// mention the next variable forty times would produce 40^8 copies without them.
+struct Expansion {
+    out: String,
+    steps: usize,
+    truncated: bool,
+}
+
+/// Longest variable name looked up by `${...}` (names in an environment are at most 128
+/// bytes); bounds the search for the closing brace.
+const MAX_REF_NAME: usize = 256;
+
+impl Expansion {
+    fn run(&mut self, s: &str, vars: &BTreeMap<String, String>, depth: usize) {
+        if depth == 0 {
+            self.push(s);
+            return;
+        }
+        let b = s.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            if self.truncated {
+                return;
             }
-            if !name.is_empty() {
-                out.push_str(&s[i..next]);
-                i = next;
-                continue;
+            if b[i] == b'$' {
+                let (name, next) = if b.get(i + 1) == Some(&b'{') {
+                    let window = &b[i + 2..b.len().min(i + 2 + MAX_REF_NAME)];
+                    match window.iter().position(|c| *c == b'}') {
+                        // The name ends before an ASCII `}`, so the slice is valid UTF-8.
+                        Some(end) => (s.get(i + 2..i + 2 + end).unwrap_or(""), i + 3 + end),
+                        None => ("", i + 1),
+                    }
+                } else {
+                    let end = b[i + 1..]
+                        .iter()
+                        .position(|c| !(c.is_ascii_alphanumeric() || *c == b'_'))
+                        .map(|e| i + 1 + e)
+                        .unwrap_or(b.len());
+                    (&s[i + 1..end], end)
+                };
+                if let Some(v) = vars.get(name).filter(|_| !name.is_empty()) {
+                    if self.steps == 0 {
+                        self.truncated = true;
+                        return;
+                    }
+                    self.steps -= 1;
+                    self.run(v, vars, depth - 1);
+                    i = next;
+                    continue;
+                }
+                if !name.is_empty() {
+                    self.push(&s[i..next]);
+                    i = next;
+                    continue;
+                }
+            }
+            // Copy the literal run up to the next `$`, looking no further than what
+            // still fits: the work per substitution stays bounded by the output limit.
+            let room = MAX_EXPANDED_LEN.saturating_sub(self.out.len());
+            let limit = b.len().min(i + 1 + room);
+            match b[i + 1..limit].iter().position(|c| *c == b'$') {
+                Some(e) => {
+                    self.push(&s[i..i + 1 + e]);
+                    i += 1 + e;
+                }
+                None => {
+                    self.push_lossy(&b[i..limit]);
+                    if limit < b.len() {
+                        self.truncated = true;
+                    }
+                    return;
+                }
             }
         }
-        let ch = s[i..].chars().next().unwrap_or('\u{fffd}');
-        out.push(ch);
-        i += ch.len_utf8().max(1);
     }
-    out
+
+    fn push(&mut self, s: &str) {
+        self.push_lossy(s.as_bytes());
+    }
+
+    /// Append as much as fits. `bytes` is UTF-8 that may end inside a character when the
+    /// caller cut it at the size limit; an incomplete tail is dropped.
+    fn push_lossy(&mut self, bytes: &[u8]) {
+        let room = MAX_EXPANDED_LEN.saturating_sub(self.out.len());
+        let take = &bytes[..bytes.len().min(room)];
+        if take.len() < bytes.len() {
+            self.truncated = true;
+        }
+        let valid = match std::str::from_utf8(take) {
+            Ok(v) => v,
+            Err(e) => std::str::from_utf8(&take[..e.valid_up_to()]).unwrap_or(""),
+        };
+        self.out.push_str(valid);
+    }
+}
+
+/// Expand `${name}` and `$name` references using the environment. Returns the expanded
+/// value and whether it was cut short by [`MAX_EXPANDED_LEN`] / [`MAX_EXPANSION_STEPS`].
+pub fn expand_bounded(s: &str, vars: &BTreeMap<String, String>, depth: usize) -> (String, bool) {
+    let mut e = Expansion {
+        out: String::with_capacity(s.len().min(MAX_EXPANDED_LEN)),
+        steps: MAX_EXPANSION_STEPS,
+        truncated: false,
+    };
+    e.run(s, vars, depth);
+    (e.out, e.truncated)
+}
+
+/// Expand `${name}` and `$name` references using the environment (bounded, see
+/// [`expand_bounded`]).
+pub fn expand(s: &str, vars: &BTreeMap<String, String>, depth: usize) -> String {
+    expand_bounded(s, vars, depth).0
 }
 
 /// Split a hush script into simple commands (word lists).
@@ -436,7 +517,17 @@ fn truthy(v: &str) -> Option<bool> {
 
 /// Run all environment checks.
 pub fn analyze(env: &Env) -> Vec<Finding> {
+    analyze_with_notes(env).0
+}
+
+/// Run all environment checks. The second value lists what limited the analysis
+/// (variable expansion that was cut short).
+pub fn analyze_with_notes(env: &Env) -> (Vec<Finding>, Vec<String>) {
     let vars = &env.vars;
+    let mut notes = Vec::new();
+    let mut expanded_total = 0usize;
+    let mut truncated: Vec<&str> = Vec::new();
+    let mut unexpanded = 0usize;
     let mut out: Vec<Finding> = env.decode_findings.clone();
     let reach = reachable(vars);
     let is_reachable = |k: &str| reach.as_ref().is_none_or(|r| r.contains(k));
@@ -550,7 +641,20 @@ pub fn analyze(env: &Env) -> Vec<Finding> {
 
     // --- command analysis per variable
     for (k, raw) in vars {
-        let value = expand(raw, vars, 8);
+        let value = if !raw.contains('$') {
+            raw.clone()
+        } else if expanded_total >= MAX_EXPANDED_TOTAL {
+            // Budget for the whole environment used up: audit the stored text as it is.
+            unexpanded += 1;
+            raw.clone()
+        } else {
+            let (value, cut) = expand_bounded(raw, vars, 8);
+            expanded_total = expanded_total.saturating_add(value.len());
+            if cut {
+                truncated.push(k);
+            }
+            value
+        };
         let reachable = is_reachable(k);
         let mut local: Vec<Finding> = Vec::new();
         let mut net = BTreeSet::new();
@@ -721,7 +825,24 @@ pub fn analyze(env: &Env) -> Vec<Finding> {
     // De-duplicate identical findings (same rule, location, evidence).
     let mut seen = BTreeSet::new();
     out.retain(|f| seen.insert((f.rule_id.clone(), f.location.clone(), f.evidence.clone())));
-    out
+    if !truncated.is_empty() {
+        notes.push(format!(
+            "variable expansion truncated for {} variable(s) (limit {} KiB / {} substitutions \
+             per value; first: {}); checks ran on the truncated text",
+            truncated.len(),
+            MAX_EXPANDED_LEN / 1024,
+            MAX_EXPANSION_STEPS,
+            truncated[0]
+        ));
+    }
+    if unexpanded > 0 {
+        notes.push(format!(
+            "variable expansion skipped for {unexpanded} variable(s): the environment \
+             expands to more than {} MiB in total",
+            MAX_EXPANDED_TOTAL >> 20
+        ));
+    }
+    (out, notes)
 }
 
 fn join(set: &BTreeSet<String>) -> String {
@@ -1000,5 +1121,55 @@ verify=n
     fn text_env_detection() {
         assert!(looks_like_text_env(WEAK_ENV));
         assert!(!looks_like_text_env("hello world\nthis is prose\n"));
+    }
+
+    #[test]
+    fn expansion_is_bounded_in_size_and_steps() {
+        let mut v = BTreeMap::new();
+        for i in 0..7 {
+            v.insert(format!("v{i}"), format!("${{v{}}}", i + 1).repeat(40));
+        }
+        v.insert("v7".to_string(), "é".repeat(40));
+        let (out, cut) = expand_bounded("${v0}", &v, 8);
+        assert!(cut);
+        assert!(out.len() <= MAX_EXPANDED_LEN && out.len() > MAX_EXPANDED_LEN - 4);
+        assert!(out.chars().all(|c| c == 'é'));
+
+        // Nothing is produced, but the substitutions are still counted.
+        v.insert("v7".to_string(), String::new());
+        let (out, cut) = expand_bounded("${v0}", &v, 8);
+        assert!(cut && out.is_empty());
+        v.insert("v8".to_string(), String::new());
+
+        // Small environments expand exactly as before.
+        let (out, cut) = expand_bounded("a${v8}b$v8 $ ${ ${} ${nope} é$", &v, 8);
+        assert_eq!((out.as_str(), cut), ("ab $ ${ ${} ${nope} é$", false));
+        // Literal text that does not fit is cut, never searched beyond the limit.
+        let big = format!("x=${{v8}}{}", "y".repeat(3 * MAX_EXPANDED_LEN));
+        let (out, cut) = expand_bounded(&big, &v, 8);
+        assert!(cut && out.len() == MAX_EXPANDED_LEN);
+    }
+
+    #[test]
+    fn truncated_expansion_is_noted_and_plain_values_are_untouched() {
+        let mut text = String::from("bootdelay=3\nbootcmd=run v0\n");
+        for i in 0..8 {
+            text.push_str(&format!("v{i}={}\n", format!("${{v{}}}", i + 1).repeat(40)));
+        }
+        text.push_str("v8=echo hi\n");
+        text.push_str(&format!("big=bootz {}\n", "0".repeat(2 * MAX_EXPANDED_LEN)));
+        let (findings, notes) = analyze_with_notes(&parse_text(&text));
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].starts_with("variable expansion truncated for 6 variable(s)"));
+        // A long value without references is not an expansion and is audited in full.
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.location == "big" && f.rule_id == "BL-ENV-007")
+        );
+
+        let (_, notes) =
+            analyze_with_notes(&parse_text("bootdelay=3\nbootcmd=run a\na=bootm ${x}\n"));
+        assert!(notes.is_empty());
     }
 }

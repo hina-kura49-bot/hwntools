@@ -58,6 +58,41 @@ fn run_within(dir: &TempDir, mut cmd: Command, limit: Duration) -> Output {
     out
 }
 
+#[test]
+fn variable_expansion_is_bounded() {
+    // v0 -> 6 x v1 -> 6 x v2 ... eight levels deep: 6^8 copies of the leaf without a cap.
+    let mut vars = std::collections::BTreeMap::new();
+    for i in 0..8 {
+        vars.insert(format!("v{i}"), format!("${{v{}}}", i + 1).repeat(6));
+    }
+    vars.insert("v8".to_string(), "A".repeat(64));
+    let out = bootlint::env::expand("${v0}", &vars, 8);
+    assert!(out.len() <= 70_000, "expanded to {} bytes", out.len());
+
+    // Expansions that produce no output still count as work.
+    vars.insert("v8".to_string(), String::new());
+    let start = Instant::now();
+    let _ = bootlint::env::expand("${v0}", &vars, 8);
+    assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn expansion_bomb_is_reported_as_a_note() {
+    let dir = TempDir::new("bomb");
+    let mut text = String::from("bootdelay=3\nbootcmd=run v0\n");
+    for i in 0..8 {
+        text.push_str(&format!("v{i}={}\n", format!("${{v{}}}", i + 1).repeat(5)));
+    }
+    text.push_str(&format!("v8={}\n", "A".repeat(64)));
+    let p = dir.write("bomb.env", text.as_bytes());
+    let mut cmd = bin();
+    cmd.arg(&p).arg("--json");
+    let out = run_within(&dir, cmd, Duration::from_secs(20));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let details = v["files"][0]["details"].to_string();
+    assert!(details.contains("expansion"), "{details}");
+}
+
 #[cfg(unix)]
 #[test]
 fn directory_scan_does_not_open_fifos() {

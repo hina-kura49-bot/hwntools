@@ -129,7 +129,9 @@ fn analyze_env(e: &env::Env) -> Analysis {
             a.details.push(format!("{k}={v}"));
         }
     }
-    a.findings = env::analyze(e);
+    let (findings, notes) = env::analyze_with_notes(e);
+    a.findings = findings;
+    a.details.extend(notes);
     a
 }
 
