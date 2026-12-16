@@ -106,7 +106,7 @@ pytest tests/test_uboot.py  # one file
 pytest --cov                # with coverage, as CI runs it
 ```
 
-CI runs the tests on Linux, macOS and Windows with Python 3.10 to 3.13. Tests that need a
+CI runs the tests on Linux, macOS and Windows with Python 3.10 to 3.15. Tests that need a
 POSIX pseudo-terminal or `/bin/sh` are marked with `posix_only` (see `tests/conftest.py`) and are
 skipped on Windows.
 

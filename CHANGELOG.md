@@ -75,6 +75,8 @@ connected devices as hostile input.
   without output says so (and where the log is) instead of ending in an empty error. A Docker
   run that wrote no report is no longer taken for a success because native unblob left one
   (#24).
+- Install docs: a note for hwntools 0.3.0, which has no `tools` extra, on installing the Rust
+  tools next to it. CI runs on Python 3.14 and 3.15 too, and the classifiers list them (#63).
 
 ## [0.4.0] - 2026-12-07
 

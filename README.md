@@ -140,6 +140,8 @@ bootlint, baudhound, mcpwarden) as prebuilt binaries on Linux (x86_64/aarch64, g
 musl), macOS and Windows x86_64, no Rust toolchain needed. On other platforms they are skipped;
 build them with `pip install "hwntools[tools]"` (needs Rust) or see the
 [installation guide](https://hwntools.reflex-hs.jp/getting-started/installation/).
+This applies from 0.4.0; with hwntools 0.3.0, which has no `tools` extra, install them with
+`pip install fwsift bootlint baudhound hwntools-mcpwarden`.
 
 | Extra | Pulls in | Needed for |
 |---|---|---|
