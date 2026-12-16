@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 __all__ = [
+    "BufferLimitError",
     "HwnError",
     "HwnTimeoutError",
     "ParseError",
@@ -22,6 +23,10 @@ class HwnTimeoutError(HwnError, TimeoutError):
 
 class ParseError(HwnError, ValueError):
     """Device output could not be parsed."""
+
+
+class BufferLimitError(HwnError):
+    """A peer sent more unread data than a receive buffer may hold (``Tube.max_buffer``)."""
 
 
 class SafetyError(HwnError):

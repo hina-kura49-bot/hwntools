@@ -557,3 +557,131 @@ def test_tools_in_the_working_directory_are_not_run(
     monkeypatch.setenv("PATH", str(work))  # named in full: the user's choice
     assert find_tool("fwsift") == str(work / "fwsift")
     assert _common.which("./unblob") is not None  # so is an explicit path
+
+
+# ---------------------------------------------------------------- hostile devices
+
+
+def _flood_tube(chunks: list[bytes]):  # type: ignore[no-untyped-def]
+    from hwntools.tubes.tube import Tube
+
+    class FloodTube(Tube):
+        def __init__(self) -> None:
+            super().__init__(timeout=2.0)
+            self.pending = list(chunks)
+
+        def _recv_raw(self, numb: int, timeout: float | None) -> bytes:
+            return self.pending.pop(0) if self.pending else b""
+
+        def _send_raw(self, data: bytes) -> None:
+            pass
+
+        def _close(self) -> None:
+            pass
+
+    return FloodTube()
+
+
+def test_tube_buffer_is_capped() -> None:
+    from hwntools import BufferLimitError
+
+    tube = _flood_tube([b"A" * 4096] * 64)
+    tube.max_buffer = 10_000
+    with pytest.raises(BufferLimitError, match="10000 bytes"):
+        tube.recvuntil(b"never sent")
+    assert len(tube.buffer) <= 10_000
+    unlimited = _flood_tube([b"A" * 4096] * 64 + [b"\n"])
+    unlimited.max_buffer = None
+    assert len(unlimited.recvuntil(b"\n")) == 64 * 4096 + 1
+
+
+def test_recvregex_does_not_rescan_per_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    import re
+
+    from hwntools.tubes import tube as tube_mod
+
+    searches = 0
+
+    class CountingPattern:
+        def __init__(self, pattern: bytes) -> None:
+            self._pat = re.compile(pattern)
+            self.pattern = pattern
+
+        def search(self, data: bytes) -> re.Match[bytes] | None:
+            nonlocal searches
+            searches += 1
+            return self._pat.search(data)
+
+    class FakeRe:
+        Pattern = CountingPattern
+        Match = re.Match
+        compile = staticmethod(re.compile)
+
+    monkeypatch.setattr(tube_mod, "re", FakeRe)
+    reads = 512
+    tube = _flood_tube([b"A" * 4096] * reads + [b"END42 tail"])
+    m = tube.recvregex(CountingPattern(rb"END(\d+)"))  # type: ignore[arg-type]
+    assert m is not None
+    assert m.group(1) == b"42"
+    assert isinstance(m.string, bytes)  # a stable copy, not the live buffer
+    assert m.string[: m.start()] == b"A" * 4096 * reads
+    assert tube.buffer == b" tail"
+    assert searches <= 16  # it was one search (and one copy of the buffer) per read
+
+
+def test_openocd_reply_size_is_capped() -> None:
+    import socket
+    import threading
+
+    from hwntools import OpenOCD
+    from hwntools.openocd import OpenOCDError
+
+    srv = socket.create_server(("127.0.0.1", 0))
+
+    def serve() -> None:
+        conn, _ = srv.accept()
+        with conn:
+            conn.recv(4096)
+            try:
+                for _ in range(64):
+                    conn.sendall(b"x" * 65536)  # never the 0x1a terminator
+            except OSError:
+                pass
+
+    threading.Thread(target=serve, daemon=True).start()
+    client = OpenOCD(port=srv.getsockname()[1], timeout=5)
+    client.max_reply = 256 * 1024
+    try:
+        with pytest.raises(OpenOCDError, match="larger than 262144 bytes"):
+            client.raw("version")
+        assert len(client._buf) == 0
+    finally:
+        client.close()
+        srv.close()
+
+
+def test_read_file_does_not_trust_the_reported_size() -> None:
+    from hwntools import HwnError, LinuxShell
+    from hwntools.linux_shell import CommandResult
+    from hwntools.sim import FakeLinuxShell, SimTube
+
+    sh = LinuxShell(SimTube(FakeLinuxShell(), timeout=5))
+    sh._tools.update({"base64": True, "dd": True, "md5sum": False})
+    commands: list[str] = []
+
+    def fake_run(cmd: str, timeout: float | None = None, check: bool = False) -> CommandResult:
+        commands.append(cmd)
+        if cmd.startswith("wc -c"):
+            return CommandResult("999999999999\n", 0)
+        return CommandResult("QUFB" * 100_000 + "\n", 0)  # far more than one chunk
+
+    sh.run = fake_run  # type: ignore[method-assign]
+    try:
+        with pytest.raises(HwnError, match="max_size"):
+            sh.read_file("/dev/zero")
+        assert len(commands) == 1  # refused before reading anything
+        with pytest.raises(HwnError, match="more than the 16384 bytes"):
+            sh.read_file("/dev/zero", max_size=None)
+        assert len(commands) == 3
+    finally:
+        sh.tube.close()

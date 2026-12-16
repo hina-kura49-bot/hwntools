@@ -26,7 +26,7 @@ from types import TracebackType
 from typing import IO
 
 from ..context import context
-from ..exceptions import HwnTimeoutError
+from ..exceptions import BufferLimitError, HwnTimeoutError
 from ..log import log
 from ..util.misc import hexdump
 
@@ -35,6 +35,7 @@ __all__ = ["Tube"]
 Delims = bytes | str | Sequence[bytes | str]
 
 _DEFAULT = object()
+_READ = 4096  # bytes asked for per read
 
 
 def _b(data: bytes | bytearray | str | int) -> bytes:
@@ -60,6 +61,13 @@ class _Deadline:
 
 class Tube(ABC):
     """Abstract bidirectional byte stream with pwntools-like helpers."""
+
+    #: Most bytes the receive buffer may hold. A device that keeps sending while a
+    #: ``recvuntil()``/``recvregex()`` waits for something else would otherwise fill the
+    #: host's memory; reading past it raises :class:`~hwntools.exceptions.BufferLimitError`.
+    #: Set it on a tube (``io.max_buffer = None`` for no limit) before a ``recvall()`` of
+    #: more than this.
+    max_buffer: int | None = 256 * 1024 * 1024
 
     def __init__(self, timeout: float | None = None, newline: bytes | None = None) -> None:
         self.buffer = bytearray()
@@ -100,13 +108,19 @@ class Tube(ABC):
 
     def _fill(self, timeout: float | None) -> bool:
         """Read once into the buffer. Returns ``False`` on timeout."""
-        data = self._recv_raw(4096, timeout)
+        data = self._recv_raw(_READ, timeout)
         if not data:
             return False
         if context.log_level <= logging.DEBUG:
             log.debug("Received %#x bytes:", len(data))
             for line in hexdump(data).splitlines():
                 log.debug("    %s", line)
+        limit = self.max_buffer
+        if limit is not None and len(self.buffer) + len(data) > limit:
+            raise BufferLimitError(
+                f"the peer sent more than {limit} bytes that nothing has read yet; "
+                "set tube.max_buffer to allow more"
+            )
         self.buffer += data
         return True
 
@@ -191,14 +205,29 @@ class Tube(ABC):
         with self._lock:
             dl = _Deadline(self._resolve(timeout))
             while True:
-                m = pat.search(bytes(self.buffer))
+                # Search the buffer in place; copy it once, on a match, so that the match
+                # object keeps a stable ``.string`` after the data is consumed.
+                m = pat.search(self.buffer)
                 if m is not None:
+                    m = pat.search(bytes(self.buffer))
+                    assert m is not None
                     self._take(m.end())
                     return m
+                before = len(self.buffer)
                 if dl.expired() or (not self._fill(dl.remaining()) and dl.expired()):
                     if strict:
                         raise HwnTimeoutError(f"timed out waiting for /{pat.pattern!r}/")
                     return None
+                if len(self.buffer) - before >= _READ:
+                    # A full read: more is probably waiting. Take what has already arrived,
+                    # until the buffer has doubled, before searching all of it again; one
+                    # search per read is quadratic when a device floods the line.
+                    target = max(2 * len(self.buffer), 16 * _READ)
+                    try:
+                        while len(self.buffer) < target and self._fill(0):
+                            pass
+                    except EOFError:
+                        pass  # search what is there; the next read reports the EOF again
 
     def recvline(
         self, keepends: bool = True, timeout: object = _DEFAULT, strict: bool = False
