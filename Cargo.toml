@@ -12,7 +12,12 @@ resolver = "3"
 
 # Release profile shared by all tools. Cargo ignores [profile] sections in member crates, so
 # the settings live here. `strip` matches maturin's `strip = true` in the crates' pyproject.toml.
+#
+# `overflow-checks`: the tools parse files written by other people (firmware images, captures,
+# configs). An integer overflow there should stop the tool with a clear panic instead of
+# continuing with a wrapped offset or length; the checks cost these CLIs next to nothing.
 [profile.release]
 lto = true
 codegen-units = 1
 strip = true
+overflow-checks = true
