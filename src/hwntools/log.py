@@ -15,6 +15,7 @@ from typing import IO, Any, NoReturn
 
 from .context import context
 from .exceptions import HwnError
+from .util.misc import safe_text
 
 __all__ = ["Logger", "Progress", "log"]
 
@@ -69,7 +70,8 @@ class Logger:
     def _emit(self, kind: str, level: int, msg: str, *args: Any) -> None:
         if level < context.log_level:
             return
-        text = msg % args if args else msg
+        # Messages quote file names and device output: never let those drive the terminal.
+        text = safe_text(msg % args if args else msg, keep="\n\t")
         with self._lock:
             self.stream.write(f"{self._prefix(kind)} {text}\n")
             self.stream.flush()
@@ -135,11 +137,8 @@ class Progress:
         if not self._enabled:
             return
         log_ = self._logger
-        line = (
-            f"{log_._prefix(kind)} {self.msg}: {status}"
-            if status
-            else (f"{log_._prefix(kind)} {self.msg}")
-        )
+        msg, status = safe_text(self.msg), safe_text(status)
+        line = f"{log_._prefix(kind)} {msg}: {status}" if status else f"{log_._prefix(kind)} {msg}"
         with log_._lock:
             if log_._color():
                 log_.stream.write("\r\x1b[2K" + line + ("\n" if final else ""))

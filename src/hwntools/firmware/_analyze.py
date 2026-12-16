@@ -11,6 +11,7 @@ from ..exceptions import ToolNotFoundError
 from ..log import log
 from ..tools import bootlint, fwsift
 from ..tools._common import SEVERITIES, Finding, ToolError, severity_rank
+from ..util.misc import safe_text
 from ._unpack import UnpackResult, _is_env_bin, unpack
 
 __all__ = ["AnalysisResult", "analyze"]
@@ -50,7 +51,7 @@ class AnalysisResult:
         }
 
     def report(self, limit: int = 40) -> str:
-        """Concise human-readable summary."""
+        """Concise human-readable summary (control characters shown as ``\\xNN``)."""
         u = self.unpack
         lines = [
             f"Image:    {u.image}",
@@ -79,7 +80,7 @@ class AnalysisResult:
             lines.append(f"  ... {len(self.findings) - limit} more (use --json for all)")
         lines += [f"info: {n}" for n in self.notes]
         lines += [f"warning: {w}" for w in self.warnings]
-        return "\n".join(lines)
+        return "\n".join(safe_text(line) for line in lines)
 
 
 def analyze(

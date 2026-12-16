@@ -251,3 +251,109 @@ def test_postscan_shares_one_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     carved = [p for p in res.files if ".hwn" in str(p)]
     assert len(carved) == 2  # 4 chunks of 100 kB each do not fit in one 250 kB budget
     assert sum("post-scan stopped" in w for w in res.warnings) == 1
+
+
+# ---------------------------------------------------------------- terminal escapes
+
+ESC = "\x1b"
+
+
+def test_safe_text_escapes_control_characters() -> None:
+    from hwntools.util import safe_text
+
+    assert safe_text("plain ascii, ünïcödé, 日本語") == "plain ascii, ünïcödé, 日本語"
+    assert safe_text("a\x1b[31mb\x07\x7f\x9b") == r"a\x1b[31mb\x07\x7f\x9b"
+    assert safe_text("x\r\n\ty") == r"x\x0d\x0a\x09y"
+    assert safe_text("x\r\n\ty", keep="\n\t") == "x\\x0d\n\ty"
+    assert safe_text("rtl\u202eoverride") == r"rtl\u202eoverride"
+    assert safe_text("bad\udc80surrogate") == r"bad\udc80surrogate"
+
+
+def test_logger_escapes_untrusted_text() -> None:
+    from hwntools.log import Logger
+
+    stream = io.StringIO()
+    logger = Logger(stream)
+    logger.info("bootargs = %s", "console=ttyS0\x1b]0;owned\x07")
+    logger.failure("two\nlines stay two lines")
+    with logger.progress("Reading /tmp/\x1b[2Jx") as p:
+        p.status("\x1b[31m50%", force=True)
+    text = stream.getvalue()
+    assert ESC not in text
+    assert "\x07" not in text
+    assert r"console=ttyS0\x1b]0;owned\x07" in text
+    assert "two\nlines stay two lines" in text
+    assert r"\x1b[2Jx" in text
+
+
+def test_sigs_cli_escapes_names_from_the_image(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from hwntools.cli import main
+
+    blob = tmp_path / "fw.bin"
+    blob.write_bytes(
+        img.uimage(b"", name=b"\x1b]0;TITLE\x07\x1b[2J") + b"-----BEGIN \x1b[5mBLINK\x1b[0m-----\n"
+    )
+    assert main(["sigs", str(blob)]) == 0
+    out = capsys.readouterr().out
+    assert ESC not in out
+    assert "\x07" not in out
+    assert r"\x1b]0;TITLE\x07\x1b[2J" in out
+    assert r"-----BEGIN \x1b[5mBLINK" in out
+
+
+@posix_only
+def test_unpack_cli_escapes_file_names_and_link_targets(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from hwntools.cli import main
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tf:
+        info = tarfile.TarInfo("env\x1b[31mRED")
+        data = b"bootcmd=run x\nbootargs=y\n"
+        info.size = len(data)
+        tf.addfile(info, io.BytesIO(data))
+        link = tarfile.TarInfo("lnk")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "\x1b]0;T\x07target"
+        tf.addfile(link)
+    image = tmp_path / "fw.tar"
+    image.write_bytes(buf.getvalue())
+    assert (
+        main(
+            [
+                "fw",
+                "unpack",
+                str(image),
+                "-o",
+                str(tmp_path / "out"),
+                "--tree",
+                "--backend",
+                "python",
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert ESC not in out
+    assert "\x07" not in out
+    assert r"env\x1b[31mRED" in out
+    assert r"lnk -> \x1b]0;T\x07target" in out
+    res = fw.unpack(image, tmp_path / "again", backend="python")
+    assert ESC not in res.tree()
+
+
+def test_analysis_report_escapes_tool_output(tmp_path: Path) -> None:
+    from hwntools.firmware._analyze import AnalysisResult
+    from hwntools.firmware._unpack import UnpackResult
+    from hwntools.tools._common import Finding
+
+    up = UnpackResult(image=tmp_path / "fw.bin", outdir=tmp_path, backend="python")
+    finding = Finding("fwsift", "FW-1", "high", "msg\x1b[2J", "title\x1b[0m", "etc/\x1b[31mx")
+    res = AnalysisResult(unpack=up, findings=[finding], warnings=["w\x1b[1m"], notes=["n\x07"])
+    report = res.report()
+    assert ESC not in report
+    assert "\x07" not in report
+    assert r"title\x1b[0m" in report
