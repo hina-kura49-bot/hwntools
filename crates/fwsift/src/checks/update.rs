@@ -1,7 +1,7 @@
 //! UPD-*: insecure firmware/package update mechanisms (heuristic).
 
 use super::FileCtx;
-use crate::finding::Finding;
+use crate::finding::{redact_secrets, truncate, Finding, Sink};
 use crate::util::{extension, numbered_lines, strip_shell_comment};
 use regex::Regex;
 use std::sync::LazyLock;
@@ -53,7 +53,7 @@ fn wants_scan(ctx: &FileCtx) -> bool {
             ))
 }
 
-pub fn check(ctx: &FileCtx, out: &mut Vec<Finding>) {
+pub fn check(ctx: &FileCtx, out: &mut Sink) {
     if !wants_scan(ctx) {
         return;
     }
@@ -82,7 +82,10 @@ pub fn check(ctx: &FileCtx, out: &mut Vec<Finding>) {
                     Finding::new(
                         "UPD-001",
                         ctx.rel,
-                        format!("download over cleartext protocol ({url})"),
+                        format!(
+                            "download over cleartext protocol ({})",
+                            truncate(&redact_secrets(url), 160)
+                        ),
                     )
                     .line(no)
                     .evidence(line),
@@ -115,9 +118,9 @@ mod tests {
 
     fn run(rel: &str, content: &str) -> Vec<Finding> {
         let ctx = FileCtx::new(rel, content.as_bytes());
-        let mut out = Vec::new();
+        let mut out = Sink::new();
         check(&ctx, &mut out);
-        out
+        out.into_findings()
     }
 
     fn ids(f: &[Finding]) -> Vec<&str> {

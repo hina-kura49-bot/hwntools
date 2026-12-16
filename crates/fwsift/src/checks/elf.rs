@@ -1,7 +1,7 @@
 //! ELF-*: binary hardening flags per ELF file (via goblin).
 
 use super::FileCtx;
-use crate::finding::{Finding, Severity};
+use crate::finding::{Finding, Severity, Sink};
 use goblin::elf::dynamic::{DF_1_NOW, DF_1_PIE, DF_BIND_NOW, DT_BIND_NOW, DT_FLAGS, DT_FLAGS_1};
 use goblin::elf::header::{ET_DYN, ET_EXEC};
 use goblin::elf::program_header::{PF_X, PT_GNU_RELRO, PT_GNU_STACK};
@@ -138,7 +138,7 @@ fn insecure_rpath(path: &str) -> bool {
     })
 }
 
-pub fn findings_for(rel: &str, h: &Hardening, out: &mut Vec<Finding>) {
+pub fn findings_for(rel: &str, h: &Hardening, out: &mut Sink) {
     if !h.nx {
         out.push(Finding::new(
             "ELF-001",
@@ -181,7 +181,7 @@ pub fn findings_for(rel: &str, h: &Hardening, out: &mut Vec<Finding>) {
     }
 }
 
-pub fn check(ctx: &FileCtx, out: &mut Vec<Finding>) -> Option<Hardening> {
+pub fn check(ctx: &FileCtx, out: &mut Sink) -> Option<Hardening> {
     if !ctx.is_elf {
         return None;
     }
@@ -407,9 +407,9 @@ mod tests {
 
     fn ids(rel: &str, data: &[u8]) -> Vec<&'static str> {
         let ctx = FileCtx::new(rel, data);
-        let mut out = Vec::new();
+        let mut out = Sink::new();
         check(&ctx, &mut out);
-        out.iter().map(|f| f.rule_id).collect()
+        out.into_findings().iter().map(|f| f.rule_id).collect()
     }
 
     #[test]
@@ -474,8 +474,9 @@ mod tests {
             stripped: false,
             rpath: vec!["/tmp/lib".into()],
         };
-        let mut out = Vec::new();
+        let mut out = Sink::new();
         findings_for("/usr/bin/x", &h, &mut out);
+        let out = out.into_findings();
         let got: Vec<_> = out.iter().map(|f| (f.rule_id, f.severity)).collect();
         assert_eq!(
             got,

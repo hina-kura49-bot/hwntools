@@ -1,7 +1,7 @@
 //! KEY-*: embedded private keys, SSH host keys, certificates and API tokens.
 
 use super::FileCtx;
-use crate::finding::{redact, Finding, Severity};
+use crate::finding::{redact, Finding, Severity, Sink};
 use crate::util::{extension, file_name, sha256_hex};
 use regex::bytes::Regex;
 use std::sync::LazyLock;
@@ -145,7 +145,7 @@ fn der_private_key_kind(data: &[u8]) -> Option<&'static str> {
     None
 }
 
-pub fn check(ctx: &FileCtx, out: &mut Vec<Finding>) {
+pub fn check(ctx: &FileCtx, out: &mut Sink) {
     let host_key = is_host_key_path(ctx.rel);
     if host_key && !ctx.data.is_empty() {
         let fp = sha256_hex(ctx.data);
@@ -248,9 +248,9 @@ mod tests {
 
     fn run(rel: &str, data: &[u8]) -> Vec<Finding> {
         let ctx = FileCtx::new(rel, data);
-        let mut out = Vec::new();
+        let mut out = Sink::new();
         check(&ctx, &mut out);
-        out
+        out.into_findings()
     }
 
     const FAKE_PEM: &str = "-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Qu\n-----END RSA PRIVATE KEY-----\n";
