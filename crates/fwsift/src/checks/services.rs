@@ -1,7 +1,7 @@
 //! SVC-*: debug and remote-access services started at boot, UART consoles.
 
 use super::FileCtx;
-use crate::finding::{Finding, Severity};
+use crate::finding::{Finding, Severity, Sink};
 use crate::util::{extension, file_name, numbered_lines, strip_shell_comment};
 use regex::bytes::Regex as BytesRegex;
 use regex::Regex;
@@ -93,7 +93,7 @@ fn split_segments(line: &str) -> impl Iterator<Item = &str> {
 }
 
 /// busybox / sysvinit inittab: `id:runlevels:action:process`.
-fn check_inittab_line(rel: &str, no: usize, line: &str, out: &mut Vec<Finding>) {
+fn check_inittab_line(rel: &str, no: usize, line: &str, out: &mut Sink) {
     let parts: Vec<&str> = line.splitn(4, ':').collect();
     if parts.len() != 4 {
         return;
@@ -136,7 +136,7 @@ fn autologin_cmd(cmd: &str) -> bool {
         || cmd.contains("login -f root")
 }
 
-pub fn check(ctx: &FileCtx, out: &mut Vec<Finding>) {
+pub fn check(ctx: &FileCtx, out: &mut Sink) {
     if !ctx.is_text {
         check_bootargs_file(ctx, out);
         return;
@@ -147,7 +147,7 @@ pub fn check(ctx: &FileCtx, out: &mut Vec<Finding>) {
     check_bootargs_file(ctx, out);
 }
 
-fn check_init_file(ctx: &FileCtx, out: &mut Vec<Finding>) {
+fn check_init_file(ctx: &FileCtx, out: &mut Sink) {
     let text = ctx.text();
     let is_inittab = file_name(ctx.rel) == "inittab";
     let is_systemd = ctx.rel.contains("/systemd/");
@@ -278,7 +278,7 @@ pub fn scan_bootargs(rel: &str, data: &[u8], text_lines: bool) -> Option<Finding
     Some(f)
 }
 
-fn check_bootargs_file(ctx: &FileCtx, out: &mut Vec<Finding>) {
+fn check_bootargs_file(ctx: &FileCtx, out: &mut Sink) {
     if wants_bootargs_scan(ctx.rel, ctx.is_elf) {
         if let Some(f) = scan_bootargs(ctx.rel, ctx.data, ctx.is_text) {
             out.push(f);
@@ -292,9 +292,9 @@ mod tests {
 
     fn run(rel: &str, content: &str) -> Vec<Finding> {
         let ctx = FileCtx::new(rel, content.as_bytes());
-        let mut out = Vec::new();
+        let mut out = Sink::new();
         check(&ctx, &mut out);
-        out
+        out.into_findings()
     }
 
     fn ids(f: &[Finding]) -> Vec<&str> {

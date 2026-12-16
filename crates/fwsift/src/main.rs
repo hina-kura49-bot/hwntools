@@ -74,6 +74,11 @@ struct Cli {
     #[arg(long, value_name = "MIB", default_value_t = 64)]
     max_file_size: u64,
 
+    /// Report the absolute path of the scan root (JSON `rootfs`, SARIF `originalUriBaseIds`)
+    /// instead of the path as given on the command line
+    #[arg(long)]
+    absolute_paths: bool,
+
     /// Disable ANSI colours
     #[arg(long)]
     no_color: bool,
@@ -115,6 +120,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
     };
     let opts = Options {
         max_file_size: cli.max_file_size.saturating_mul(1024 * 1024),
+        absolute_paths: cli.absolute_paths,
+        ..Options::default()
     };
 
     let meta = std::fs::metadata(&target)

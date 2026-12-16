@@ -1,7 +1,7 @@
 //! AI-*: on-device machine-learning model files and whether they look encrypted.
 
 use super::FileCtx;
-use crate::finding::Finding;
+use crate::finding::{Finding, Sink};
 use crate::util::{entropy, extension};
 
 /// Extensions of common edge-AI model formats.
@@ -59,7 +59,7 @@ fn known_header(data: &[u8]) -> Option<&'static str> {
     }
 }
 
-pub fn check(ctx: &FileCtx, out: &mut Vec<Finding>) {
+pub fn check(ctx: &FileCtx, out: &mut Sink) {
     let Some(ext) = extension(ctx.rel) else {
         return;
     };
@@ -103,9 +103,9 @@ mod tests {
 
     fn run(rel: &str, data: &[u8]) -> Vec<Finding> {
         let ctx = FileCtx::new(rel, data);
-        let mut out = Vec::new();
+        let mut out = Sink::new();
         check(&ctx, &mut out);
-        out
+        out.into_findings()
     }
 
     /// Deterministic pseudo-random bytes (xorshift) to mimic ciphertext.
