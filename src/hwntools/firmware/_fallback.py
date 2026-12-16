@@ -16,9 +16,11 @@ import shutil
 import struct
 import subprocess
 import tarfile
+import time
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from ..util.crc import crc32
 from ._safe import ExtractionLimitError, UnsafePathError, safe_dir, safe_join
@@ -34,13 +36,27 @@ _EXTERNAL = {
 }
 
 
+#: Compressed input is fed to the decompressors in pieces of this size, so that no call
+#: copies "the rest of the image".
+_FEED = 1 << 20
+
+
 @dataclass
 class Limits:
+    """Bounds for the built-in extractor. One extractor (and so one set of budgets) is used
+    for a whole :func:`~hwntools.firmware.unpack`, including every nested stream and every
+    chunk of the post-scan."""
+
     max_total: int = 2 * 1024**3  # bytes written in total
     max_stream: int = 512 * 1024**2  # bytes from a single decompression
     max_depth: int = 6
-    max_files: int = 200_000
+    max_files: int = 200_000  # files, directories and symlinks created
     max_ratio: int = 1000  # decompressed / compressed
+    max_decompressed: int = 4 * 1024**3  # bytes inflated in total, written or not
+    max_seconds: float | None = 600.0  # wall-clock time for the whole extraction; None = off
+    max_failed_streams: int = 1000  # gzip/xz/lzma/bzip2 magics that did not decompress
+    max_env_candidates: int = 256  # "bootcmd=" etc. hits checked for a U-Boot env CRC
+    max_signatures: int = 250_000  # signature matches looked at per blob
 
 
 @dataclass
@@ -53,7 +69,13 @@ class FallbackExtractor:
     warnings: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)  # informational, not problems
     missing_tools: set[str] = field(default_factory=set)
+    decompressed: int = 0
+    failed_streams: int = 0
+    env_candidates: int = 0
     _counter: int = 0
+    _entries: int = 0  # directories and symlinks: they count towards max_files
+    _deadline: float | None = None
+    _warned: set[str] = field(default_factory=set)
 
     # ------------------------------------------------------------------ accounting
     def _account(self, n: int, files: int = 1) -> None:
@@ -61,8 +83,29 @@ class FallbackExtractor:
         self.files += files
         if self.written > self.limits.max_total:
             raise ExtractionLimitError(f"extraction exceeded {self.limits.max_total} bytes")
-        if self.files > self.limits.max_files:
+        if self.files + self._entries > self.limits.max_files:
             raise ExtractionLimitError(f"extraction exceeded {self.limits.max_files} files")
+
+    def _entry(self) -> None:
+        """Account for a directory or symlink (not a file: ``files`` keeps its meaning)."""
+        self._entries += 1
+        self._account(0, files=0)
+
+    def _tick(self) -> None:
+        """Raise once the wall-clock budget is used up. The clock starts at the first call."""
+        limit = self.limits.max_seconds
+        if limit is None:
+            return
+        now = time.monotonic()
+        if self._deadline is None:
+            self._deadline = now + limit
+        if now >= self._deadline:
+            raise ExtractionLimitError(f"extraction exceeded the time limit of {limit:g} s")
+
+    def _warn_once(self, key: str, message: str) -> None:
+        if key not in self._warned:
+            self._warned.add(key)
+            self.warnings.append(message)
 
     def _write(self, dirpath: Path, name: str, data: bytes) -> Path:
         path = safe_join(dirpath, name)
@@ -76,41 +119,79 @@ class FallbackExtractor:
         return f"{offset:08x}.{kind}{ext}"
 
     # ------------------------------------------------------------------ decompression
-    def _bounded(self, kind: str, data: bytes) -> tuple[bytes, int] | None:
-        """Decompress a stream at the start of *data*. Returns (output, consumed) or None."""
-        cap = min(self.limits.max_stream, max(len(data), 1) * self.limits.max_ratio)
-        try:
-            if kind == "gzip":
-                d = zlib.decompressobj(16 + zlib.MAX_WBITS)
-                out = d.decompress(data, cap)
-                if d.unconsumed_tail and len(out) >= cap:
-                    raise ExtractionLimitError(f"gzip stream exceeds {cap} bytes")
-                if not d.eof:
-                    return None
-                return out, len(data) - len(d.unused_data)
-            if kind in ("xz", "lzma"):
-                fmt = lzma.FORMAT_XZ if kind == "xz" else lzma.FORMAT_ALONE
-                dl = lzma.LZMADecompressor(format=fmt)
-                out = dl.decompress(data, max_length=cap)
-                if not dl.eof:
-                    if len(out) >= cap and not dl.needs_input:
-                        raise ExtractionLimitError(f"{kind} stream exceeds {cap} bytes")
-                    # lzma-alone streams with unknown size may end without an EOF marker
-                    if kind == "lzma" and out:
-                        return out, len(data)
-                    return None
-                return out, len(data) - len(dl.unused_data)
-            if kind == "bzip2":
-                db = bz2.BZ2Decompressor()
-                out = db.decompress(data, max_length=cap)
-                if not db.eof:
-                    if len(out) >= cap:
-                        raise ExtractionLimitError(f"bzip2 stream exceeds {cap} bytes")
-                    return None
-                return out, len(data) - len(db.unused_data)
-        except (OSError, EOFError, lzma.LZMAError, zlib.error, ValueError):
+    def _bounded(self, kind: str, data: bytes | memoryview) -> tuple[bytes, int] | None:
+        """Decompress a stream at the start of *data*. Returns (output, consumed) or None.
+
+        Bounded four ways: per stream (``max_stream``, ``max_ratio``), in total
+        (``max_decompressed``, whether or not the output ends up on disk), in time, and in
+        the number of attempts that fail (``max_failed_streams``).
+        """
+        self._tick()
+        if self.failed_streams >= self.limits.max_failed_streams:
+            self._warn_once(
+                "failed-streams",
+                f"{self.failed_streams} failed decompression attempts: "
+                "not trying further compressed streams",
+            )
             return None
-        return None
+        budget = self.limits.max_decompressed - self.decompressed
+        if budget <= 0:
+            raise ExtractionLimitError(
+                f"decompressed more than {self.limits.max_decompressed} bytes in total"
+            )
+        cap = min(self.limits.max_stream, max(len(data), 1) * self.limits.max_ratio)
+        dec: Any
+        if kind == "gzip":
+            dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        elif kind in ("xz", "lzma"):
+            dec = lzma.LZMADecompressor(
+                format=lzma.FORMAT_XZ if kind == "xz" else lzma.FORMAT_ALONE
+            )
+        elif kind == "bzip2":
+            dec = bz2.BZ2Decompressor()
+        else:
+            return None
+        out = bytearray()
+        pos = 0
+        pending = b""  # zlib only: input it has not taken yet
+        try:
+            while not dec.eof:
+                if len(out) >= cap:
+                    raise ExtractionLimitError(f"{kind} stream exceeds {cap} bytes")
+                if len(out) >= budget:
+                    raise ExtractionLimitError(
+                        f"decompressed more than {self.limits.max_decompressed} bytes in total"
+                    )
+                room = min(min(cap, budget) - len(out), 16 * _FEED)  # small steps: low peak
+                if kind == "gzip":
+                    if not pending:
+                        pending = bytes(data[pos : pos + _FEED])
+                        pos += len(pending)
+                        if not pending:
+                            break
+                    out += dec.decompress(pending, room)
+                    pending = dec.unconsumed_tail
+                else:
+                    chunk = b""
+                    if dec.needs_input:
+                        chunk = bytes(data[pos : pos + _FEED])
+                        pos += len(chunk)
+                        if not chunk:
+                            break
+                    out += dec.decompress(chunk, max_length=room)
+                self._tick()
+        except (OSError, EOFError, lzma.LZMAError, zlib.error, ValueError):
+            self.failed_streams += 1
+            return None
+        finally:
+            self.decompressed += len(out)
+        if not dec.eof:
+            # lzma-alone streams with unknown size may end without an EOF marker
+            if kind == "lzma" and out:
+                return bytes(out), len(data)
+            self.failed_streams += 1
+            return None
+        return bytes(out), pos - len(dec.unused_data)
 
     # ------------------------------------------------------------------ archives
     def _extract_tar(self, data: bytes, dest: Path) -> int:
@@ -121,8 +202,10 @@ class FallbackExtractor:
             return 0
         with tf:
             for m in tf:
+                self._tick()
                 try:
                     if m.isdir():
+                        self._entry()
                         safe_join(dest, m.name).mkdir(parents=True, exist_ok=True)
                     elif m.isfile():
                         f = tf.extractfile(m)
@@ -133,19 +216,20 @@ class FallbackExtractor:
                     elif m.issym():
                         p = safe_join(dest, m.name)
                         p.parent.mkdir(parents=True, exist_ok=True)
+                        self._entry()
                         os.symlink(m.linkname, p)
-                        self._account(0)
                 except UnsafePathError as exc:
                     self.warnings.append(f"tar: skipped unsafe member: {exc}")
                 except FileExistsError:
                     continue
         return count
 
-    def _extract_cpio(self, data: bytes, dest: Path) -> tuple[int, int]:
-        """Extract a newc/crc cpio archive. Returns (files, bytes consumed)."""
-        pos = 0
+    def _extract_cpio(self, data: bytes, dest: Path, start: int = 0) -> tuple[int, int]:
+        """Extract the newc/crc cpio archive at *start*. Returns (files, bytes consumed)."""
+        pos = start
         count = 0
         while pos + 110 <= len(data):
+            self._tick()
             hdr = data[pos : pos + 110]
             if hdr[:6] not in (b"070701", b"070702"):
                 break
@@ -169,6 +253,7 @@ class FallbackExtractor:
             ftype = mode & 0o170000
             try:
                 if ftype == 0o040000:
+                    self._entry()
                     safe_join(dest, name).mkdir(parents=True, exist_ok=True)
                 elif ftype == 0o100000:
                     self._write(dest, name, body)
@@ -176,12 +261,13 @@ class FallbackExtractor:
                 elif ftype == 0o120000:
                     p = safe_join(dest, name)
                     p.parent.mkdir(parents=True, exist_ok=True)
+                    self._entry()
                     os.symlink(body.decode("utf-8", "replace"), p)
             except UnsafePathError as exc:
                 self.warnings.append(f"cpio: skipped unsafe member: {exc}")
             except FileExistsError:
                 continue
-        return count, pos
+        return count, pos - start
 
     def _external(
         self, kind: str, data: bytes, offset: int, size: int | None, dirpath: Path
@@ -204,10 +290,12 @@ class FallbackExtractor:
             argv = [exe, "-o", str(dest), str(img)]
         else:
             argv = [exe, "-d", str(dest), str(img)]
+        self._tick()
+        left = self.timeout
+        if self._deadline is not None:
+            left = min(left, max(1.0, self._deadline - time.monotonic()))
         try:
-            proc = subprocess.run(
-                argv, capture_output=True, text=True, timeout=self.timeout, check=False
-            )
+            proc = subprocess.run(argv, capture_output=True, text=True, timeout=left, check=False)
             if proc.returncode != 0:
                 self.warnings.append(f"{tool} failed on {img.name}: {proc.stderr.strip()[-200:]}")
         except subprocess.TimeoutExpired:
@@ -226,16 +314,25 @@ class FallbackExtractor:
         dirpath.mkdir(parents=True, exist_ok=True)
         if data[257:262] == b"ustar" and self._extract_tar(data, safe_join(dirpath, "tar-root")):
             return
+        view = memoryview(data)  # slices of it do not copy the rest of the image
         ikc = data.find(b"IKCFG_ST")
         if ikc != -1:
-            got = self._bounded("gzip", data[ikc + 8 :])
+            got = self._bounded("gzip", view[ikc + 8 :])
             if got:
                 self._write(dirpath, "ikconfig.config", got[0])
         self._uboot_envs(data, dirpath)
+        self._tick()
+        matches = find_signatures(data, max_matches=self.limits.max_signatures)
+        if matches.truncated:
+            self.warnings.append(
+                f"signature scan stopped after {len(matches)} matches; "
+                f"data past {matches[-1].offset:#x} was not scanned"
+            )
         covered = 0
-        for m in find_signatures(data):
+        for m in matches:
             if m.offset < covered:
                 continue
+            self._tick()
             off, kind = m.offset, m.name
             if kind == "uimage":
                 covered = self._uimage(data, off, dirpath, depth)
@@ -250,15 +347,18 @@ class FallbackExtractor:
                 )
                 covered = off + m.size
             elif kind in ("gzip", "xz", "lzma", "bzip2"):
-                got = self._bounded(kind, data[off:])
+                got = self._bounded(kind, view[off:])
                 if got is None:
                     continue
                 out, used = got
                 sub = safe_join(dirpath, f"{off:08x}.{kind}")
                 self._recurse(out, sub, depth, f"{off:08x}.{kind}.bin")
                 covered = off + used
+                del got, out  # free the inflated stream before the next one is read
             elif kind == "cpio":
-                n, used = self._extract_cpio(data[off:], safe_join(dirpath, f"{off:08x}.cpio-root"))
+                n, used = self._extract_cpio(
+                    data, safe_join(dirpath, f"{off:08x}.cpio-root"), start=off
+                )
                 if n:
                     covered = off + used
             elif kind in _EXTERNAL:
@@ -272,6 +372,17 @@ class FallbackExtractor:
         for key in (b"bootcmd=", b"bootdelay=", b"bootargs="):
             pos = data.find(key)
             while pos != -1:
+                if any(lo <= pos < hi for lo, hi in seen):  # inside an env already carved
+                    pos = data.find(key, pos + len(key))
+                    continue
+                if self.env_candidates >= self.limits.max_env_candidates:
+                    self._warn_once(
+                        "env-candidates",
+                        f"U-Boot environment scan stopped after {self.env_candidates} candidates",
+                    )
+                    return
+                self.env_candidates += 1
+                self._tick()
                 start = pos
                 # Walk back over NUL-separated printable entries; a double NUL ends the block.
                 while start > 0 and pos - start < 0x10000:

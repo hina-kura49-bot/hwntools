@@ -112,9 +112,14 @@ for U-Boot environments, uImage kernels, DTBs and embedded kernel configs.
 
 Firmware images are untrusted input. The built-in extractor never writes outside the output
 directory (no `..`, no absolute paths, no writing through symlinks) and bounds every
-decompression against decompression bombs: 512 MiB per stream, a 1000:1 ratio, 2 GiB and
-200,000 files in total, and a nesting depth of 6. Unsafe archive members are skipped with a
-warning:
+decompression against decompression bombs: 512 MiB per stream, a 1000:1 ratio, 2 GiB written
+and 200,000 files in total, and a nesting depth of 6. It also stops after inflating 4 GiB in
+total (written or not), after 10 minutes, after 1000 compressed streams that turn out to be
+invalid, and after 250,000 signature matches in one blob; `find_signatures()` returns at most
+that many matches and sets `.truncated` on its result. Every limit that is hit shows up as a
+warning, and all of them are fields of `hwntools.firmware._fallback.Limits`
+(`unpack(limits=...)`). The limits are shared by the whole unpack, including the post-scan
+after unblob or binwalk. Unsafe archive members are skipped with a warning:
 
 ```text
 warning: cpio: skipped unsafe member: path traversal in member name '../cpio-escape'

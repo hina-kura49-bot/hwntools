@@ -393,21 +393,32 @@ def _postscan(outdir: Path, limits: Limits, timeout: float) -> tuple[list[str], 
         and p.stat().st_size <= _POSTSCAN_MAX
         and not any(part.endswith(".hwn") for part in p.relative_to(outdir).parts)
     ]
-    for chunk in targets:
-        fx = FallbackExtractor(outdir, limits, timeout=timeout)
+    # One extractor for all chunks: its size, time and count budgets are shared, so many
+    # small chunks cannot each claim a full set of limits.
+    fx = FallbackExtractor(outdir, limits, timeout=timeout)
+    for done, chunk in enumerate(targets):
         rel = chunk.relative_to(outdir)
+        fx.warnings, fx.notes = [], []
+        stopped = False
         try:
             sub = _postscan_dir(chunk)
             fx.extract(chunk.read_bytes(), sub)
             if sub.is_dir() and not any(sub.iterdir()):
                 sub.rmdir()
         except ExtractionLimitError as exc:
-            fx.warnings.append(f"post-scan stopped: {exc}")
+            left = len(targets) - done - 1
+            fx.warnings.append(
+                f"post-scan stopped: {exc}"
+                + (f" ({left} more chunk(s) not scanned)" if left else "")
+            )
+            stopped = True
         except (OSError, UnsafePathError) as exc:
             # One odd chunk (a name collision, a planted symlink) must not lose the whole unpack.
             fx.warnings.append(f"post-scan skipped: {exc}")
         warnings += [f"{rel}: {w}" for w in fx.warnings]
         notes += [f"{rel}: {n}" for n in fx.notes]
+        if stopped:
+            break
     return warnings, notes
 
 

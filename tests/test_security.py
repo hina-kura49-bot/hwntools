@@ -114,3 +114,140 @@ def test_uimage_name_file_goes_through_the_guard(tmp_path: Path) -> None:
     fx.extract(img.uimage(b"A" * 16, name=b"OWNED"), out)
     assert not victim.exists()
     assert any("uimage-name.txt" in w for w in fx.warnings)
+
+
+# ---------------------------------------------------------------- resource limits
+
+
+def test_find_signatures_caps_the_number_of_matches() -> None:
+    data = b"\x85\x19" * 5000  # the 2-byte JFFS2 magic, 5000 times
+    capped = fw.find_signatures(data, max_matches=100)
+    assert len(capped) == 100
+    assert capped.truncated
+    assert [m.offset for m in capped] == list(range(0, 200, 2))  # the lowest offsets survive
+    everything = fw.find_signatures(data, max_matches=0)
+    assert len(everything) == 5000
+    assert not everything.truncated
+    assert not fw.find_signatures(img.full_image()).truncated
+
+
+def test_sigs_cli_reports_truncation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from hwntools.cli import main
+    from hwntools.firmware import analysis
+
+    monkeypatch.setattr(analysis, "MAX_MATCHES", 10)
+    blob = tmp_path / "blob.bin"
+    blob.write_bytes(b"\x85\x19" * 50)
+    assert main(["sigs", str(blob)]) == 0
+    captured = capsys.readouterr()
+    assert len(captured.out.splitlines()) == 10
+    assert "first 10 matches" in captured.err
+
+
+def test_uboot_env_scan_is_capped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hwntools.firmware import _fallback
+
+    calls = 0
+    real_crc = _fallback.crc32
+
+    def counting(data: bytes, init: int = 0) -> int:
+        nonlocal calls
+        calls += 1
+        return real_crc(data, init)
+
+    monkeypatch.setattr(_fallback, "crc32", counting)
+    fx = FallbackExtractor(tmp_path, _fallback.Limits(max_env_candidates=5))
+    fx.extract(b"bootcmd=" * 4000, tmp_path / "out")
+    assert calls <= 5 * 10 * 14
+    assert sum("U-Boot environment scan stopped" in w for w in fx.warnings) == 1
+
+
+def test_failed_decompression_attempts_are_capped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hwntools.firmware import _fallback
+
+    attempts = 0
+    real = zlib_decompressobj = _fallback.zlib.decompressobj
+
+    def counting(*args: int) -> object:
+        nonlocal attempts
+        attempts += 1
+        return real(*args)
+
+    assert zlib_decompressobj is real
+    monkeypatch.setattr(_fallback.zlib, "decompressobj", counting)
+    data = (b"\x1f\x8b\x08\x00" + b"\xff" * 4) * 500  # 500 plausible headers, no valid stream
+    fx = FallbackExtractor(tmp_path, _fallback.Limits(max_failed_streams=7))
+    fx.extract(data, tmp_path / "out")
+    assert attempts == 7
+    assert sum("failed decompression attempts" in w for w in fx.warnings) == 1
+
+
+def _stream_with_dtb(size: int) -> bytes:
+    """A gzip stream that inflates to a tiny DTB plus zeros: nothing but the DTB is written."""
+    import gzip
+
+    return gzip.compress(img.fdt() + b"\x00" * size)
+
+
+def test_total_decompressed_bytes_are_budgeted(tmp_path: Path) -> None:
+    from hwntools.firmware._fallback import Limits
+
+    mib = 1024 * 1024
+    image = tmp_path / "fw.bin"
+    image.write_bytes(b"".join(_stream_with_dtb(mib) for _ in range(8)))
+    res = fw.unpack(
+        image, tmp_path / "out", backend="python", limits=Limits(max_decompressed=3 * mib)
+    )
+    assert any("decompressed" in w and "extraction stopped" in w for w in res.warnings)
+    assert 1 <= len(res.dtbs) <= 3  # the default limits would carve all eight
+    res = fw.unpack(image, tmp_path / "all", backend="python")
+    assert len(res.dtbs) == 8
+    assert not res.warnings
+
+
+def test_builtin_extractor_has_a_deadline(tmp_path: Path) -> None:
+    from hwntools.firmware._fallback import Limits
+
+    image = tmp_path / "fw.bin"
+    image.write_bytes(img.full_image())
+    res = fw.unpack(image, tmp_path / "out", backend="python", limits=Limits(max_seconds=0))
+    assert any("time limit" in w for w in res.warnings)
+    assert not res.rootfs
+    assert fw.unpack(image, tmp_path / "ok", backend="python", limits=Limits(max_seconds=None))
+
+
+FAKE_CHUNKY_UNBLOB = r"""
+import json, os, sys
+args = sys.argv[1:]
+out = os.path.join(args[args.index("-e") + 1], "fw.bin_extract")
+os.makedirs(out)
+payload = open(os.environ["FAKE_CHUNK"], "rb").read()
+for n in range(4):
+    open(os.path.join(out, "%d.unknown" % n), "wb").write(payload)
+report = args[args.index("--report") + 1]
+json.dump([{"task": {}, "reports": [], "subtasks": []}], open(report, "w"))
+"""
+
+
+@posix_only
+def test_postscan_shares_one_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import gzip
+
+    from hwntools.firmware._fallback import Limits
+
+    bindir = tmp_path / "fakebin"
+    install_script(bindir, "unblob", FAKE_CHUNKY_UNBLOB)
+    monkeypatch.setenv("PATH", str(bindir))
+    chunk = tmp_path / "chunk.bin"
+    chunk.write_bytes(gzip.compress(b"\x00" * 100_000))
+    monkeypatch.setenv("FAKE_CHUNK", str(chunk))
+    image = tmp_path / "fw.bin"
+    image.write_bytes(b"\xa5" * 64)
+    res = fw.unpack(image, tmp_path / "out", limits=Limits(max_total=250_000))
+    carved = [p for p in res.files if ".hwn" in str(p)]
+    assert len(carved) == 2  # 4 chunks of 100 kB each do not fit in one 250 kB budget
+    assert sum("post-scan stopped" in w for w in res.warnings) == 1
