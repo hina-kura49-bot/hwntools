@@ -10,7 +10,7 @@ Backend order for ``backend="auto"``:
    container sees a private directory holding only the image (read-only) and the output
    directory (writable), nothing else of the host.
 3. ``binwalk`` (v2 or v3).
-4. The built-in pure-Python fallback (:mod:`hwntools.firmware._fallback`).
+4. The built-in extractor (:mod:`hwntools.firmware._fallback`, done in Rust).
 
 Set ``HWNTOOLS_UNBLOB_DOCKER=1`` (or ``backend="docker"``) to go to Docker first.
 

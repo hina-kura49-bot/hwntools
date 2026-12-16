@@ -4,9 +4,12 @@
 //! functions here do the work. Heavy pure functions release the GIL while they run.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
+use hwntools_core::extract::{self, safe};
 use hwntools_core::{crc, entropy, parsing, signatures as sig};
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::{PyOSError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyString, PyTuple};
 
@@ -176,6 +179,209 @@ fn parse_env(py: Python<'_>, text: &str) -> Vec<(String, String)> {
     py.detach(|| parsing::parse_env(text))
 }
 
+// ---------------------------------------------------------------- the built-in extractor
+
+/// The exception class `name` of `hwntools.firmware._safe` with `message`.
+fn safe_error(py: Python<'_>, name: &str, message: String) -> PyErr {
+    match py
+        .import("hwntools.firmware._safe")
+        .and_then(|m| m.getattr(name))
+        .and_then(|cls| cls.call1((message,)))
+    {
+        Ok(exc) => PyErr::from_value(exc),
+        Err(e) => e,
+    }
+}
+
+/// `OSError(errno, strerror, filename, None, filename2)`: Python picks the subclass
+/// (`FileExistsError`, ...).
+fn os_error(
+    py: Python<'_>,
+    e: &std::io::Error,
+    path: Option<std::ffi::OsString>,
+    path2: Option<std::ffi::OsString>,
+) -> PyErr {
+    let Some(errno) = e.raw_os_error() else {
+        return PyOSError::new_err(e.to_string());
+    };
+    let text = e.to_string();
+    let strerror = text
+        .strip_suffix(&format!(" (os error {errno})"))
+        .unwrap_or(&text)
+        .to_string();
+    let args = (errno, strerror, path, None::<i32>, path2);
+    match py
+        .import("builtins")
+        .and_then(|b| b.getattr("OSError"))
+        .and_then(|cls| cls.call1(args))
+    {
+        Ok(exc) => PyErr::from_value(exc),
+        Err(err) => err,
+    }
+}
+
+fn to_pyerr(py: Python<'_>, e: extract::Error, interrupted: Option<PyErr>) -> PyErr {
+    match e {
+        extract::Error::Unsafe(m) => safe_error(py, "UnsafePathError", m),
+        extract::Error::Limit(m) => safe_error(py, "ExtractionLimitError", m),
+        extract::Error::Io(err, path) => {
+            os_error(py, &err, path.map(PathBuf::into_os_string), None)
+        }
+        extract::Error::Link(err, target, link) => os_error(
+            py,
+            &err,
+            Some(safe::os_name(&target)),
+            Some(link.into_os_string()),
+        ),
+        extract::Error::Value(m) => PyValueError::new_err(m),
+        extract::Error::Interrupted => {
+            interrupted.unwrap_or_else(|| PyRuntimeError::new_err("extraction interrupted"))
+        }
+    }
+}
+
+/// The extractor's view of Python: `which()` for external tools, and Ctrl-C.
+struct PyHost {
+    which: Py<PyAny>,
+    last_check: Instant,
+    interrupted: Option<PyErr>,
+}
+
+impl extract::Host for PyHost {
+    fn which(&mut self, tool: &str) -> Option<PathBuf> {
+        Python::attach(|py| {
+            let found = self.which.call1(py, (tool,)).ok()?;
+            found.extract::<Option<PathBuf>>(py).ok().flatten()
+        })
+    }
+
+    fn keep_going(&mut self) -> bool {
+        if self.last_check.elapsed() < Duration::from_millis(50) {
+            return true;
+        }
+        self.last_check = Instant::now();
+        Python::attach(|py| match py.check_signals() {
+            Ok(()) => true,
+            Err(e) => {
+                self.interrupted = Some(e);
+                false
+            }
+        })
+    }
+}
+
+/// `(max_total, max_stream, max_depth, max_files, max_ratio, max_decompressed, max_seconds,
+/// max_failed_streams, max_env_candidates, max_signatures)`.
+type LimitsTuple = (i64, i64, i64, i64, i64, i64, Option<f64>, i64, i64, i64);
+
+/// The built-in firmware extractor and its budgets (`hwntools.firmware._fallback` wraps it).
+#[pyclass(module = "hwntools._native", name = "Extractor")]
+struct PyExtractor {
+    inner: extract::Extractor,
+}
+
+#[pymethods]
+impl PyExtractor {
+    #[new]
+    fn new(outdir: PathBuf, limits: LimitsTuple, timeout: f64) -> Self {
+        let l = extract::Limits {
+            max_total: limits.0,
+            max_stream: limits.1,
+            max_depth: limits.2,
+            max_files: limits.3,
+            max_ratio: limits.4,
+            max_decompressed: limits.5,
+            max_seconds: limits.6,
+            max_failed_streams: limits.7,
+            max_env_candidates: limits.8,
+            max_signatures: limits.9,
+        };
+        PyExtractor {
+            inner: extract::Extractor::new(outdir, l, timeout),
+        }
+    }
+
+    /// Scan `data` and extract what it recognises into `dirpath`. `which(name)` locates
+    /// external tools. The GIL is released while it works.
+    fn extract(
+        &mut self,
+        py: Python<'_>,
+        data: &Bound<'_, PyBytes>,
+        dirpath: PathBuf,
+        depth: i64,
+        which: Py<PyAny>,
+    ) -> PyResult<()> {
+        let bytes = data.as_bytes();
+        let inner = &mut self.inner;
+        let (result, host) = py.detach(|| {
+            let mut host = PyHost {
+                which,
+                last_check: Instant::now(),
+                interrupted: None,
+            };
+            let r = inner.extract(bytes, &dirpath, depth, &mut host);
+            (r, host)
+        });
+        result.map_err(|e| to_pyerr(py, e, host.interrupted))
+    }
+
+    /// Write `data` to `dirpath / name` through the path guard and the budgets.
+    fn write(
+        &mut self,
+        py: Python<'_>,
+        dirpath: PathBuf,
+        name: &[u8],
+        data: &[u8],
+    ) -> PyResult<PathBuf> {
+        self.inner
+            .write(&dirpath, name, data)
+            .map_err(|e| to_pyerr(py, e, None))
+    }
+
+    /// The warnings and notes collected since the last call, and the missing tools so far.
+    fn take_messages(&mut self) -> (Vec<String>, Vec<String>, Vec<String>) {
+        let (w, n) = self.inner.take_messages();
+        (w, n, self.inner.missing_tools.iter().cloned().collect())
+    }
+
+    #[getter]
+    fn written(&self) -> i64 {
+        self.inner.written
+    }
+
+    #[getter]
+    fn files(&self) -> i64 {
+        self.inner.files
+    }
+
+    #[getter]
+    fn decompressed(&self) -> i64 {
+        self.inner.decompressed
+    }
+
+    #[getter]
+    fn failed_streams(&self) -> i64 {
+        self.inner.failed_streams
+    }
+
+    #[getter]
+    fn env_candidates(&self) -> i64 {
+        self.inner.env_candidates
+    }
+}
+
+/// `base / name` after the path guard (`name`: the file-system encoding of the member name).
+#[pyfunction]
+fn safe_join(py: Python<'_>, base: PathBuf, name: &[u8]) -> PyResult<PathBuf> {
+    safe::safe_join(&base, name).map_err(|e| safe_error(py, "UnsafePathError", e.0))
+}
+
+/// `path`, a directory at or below `root`, after the path guard.
+#[pyfunction]
+fn safe_dir(py: Python<'_>, root: PathBuf, path: PathBuf) -> PyResult<PathBuf> {
+    safe::safe_dir(&root, &path).map_err(|e| safe_error(py, "UnsafePathError", e.0))
+}
+
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(shannon_entropy, m)?)?;
@@ -185,6 +391,9 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(find_signatures, m)?)?;
     m.add_function(wrap_pyfunction!(parse_md_b, m)?)?;
     m.add_function(wrap_pyfunction!(parse_env, m)?)?;
+    m.add_function(wrap_pyfunction!(safe_join, m)?)?;
+    m.add_function(wrap_pyfunction!(safe_dir, m)?)?;
+    m.add_class::<PyExtractor>()?;
     m.add("MAX_MATCHES", sig::MAX_MATCHES)?;
     Ok(())
 }

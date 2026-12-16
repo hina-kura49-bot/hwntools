@@ -80,7 +80,9 @@ and hide the real Rust binaries that `pip install -e .` puts next to python (see
 ## Working on the Rust core
 
 New data processing goes into `crates/hwntools-core` as plain Rust (byte slices in, plain
-values out, no Python types), with unit tests there. `crates/hwntools-py` only converts
+values out, no Python types), with unit tests there. The one module that touches the file system
+is `extract` (the built-in firmware extractor), and only through its path guard in
+`extract/safe.rs`. `crates/hwntools-py` only converts
 arguments and results and releases the GIL for heavy work; `src/hwntools/_native.pyi` gives
 mypy the types. The Python module keeps the public API (dataclasses, defaults, argument
 checks, docstrings) and calls `_native`. The Python test suite is the specification: a port

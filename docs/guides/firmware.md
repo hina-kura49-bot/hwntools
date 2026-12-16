@@ -99,8 +99,8 @@ With `backend="auto"` (the default) hwntools tries, in order:
    `--network none`, a private directory holding just the image mounted read-only, and only
    the output directory writable.
 3. **`binwalk`** (the v2 and v3 command lines are both detected).
-4. **the built-in pure-Python extractor**: uImage (with header and data CRC checks),
-   gzip/xz/lzma/bzip2, FIT/DTB carving, kernel `IKCFG` configs, CRC-verified U-Boot
+4. **the built-in extractor** (part of the Rust core): uImage (with header and data CRC
+   checks), gzip/xz/lzma/bzip2, FIT/DTB carving, kernel `IKCFG` configs, CRC-verified U-Boot
    environments, tar, cpio and ZIP, and SquashFS/UBI/JFFS2 through `unsquashfs`,
    `ubireader_extract_files` and `jefferson` when they are installed.
 

@@ -52,6 +52,15 @@ connected devices as hostile input.
   `Signature.parse` also takes the name of a built-in parser (`"uimage"`, `"jffs2"`, ...);
   custom Python parsers still work. The `HWNTOOLS_NO_NATIVE` switch and
   `hwntools._backend` are gone: there is no second, pure-Python implementation.
+- **The built-in extractor moves to Rust as well** (`unpack(backend="python")` and the
+  post-scan after unblob/binwalk): tar, cpio, ZIP, gzip/xz/LZMA/bzip2, uImage, FDT/FIT,
+  `IKCFG`, U-Boot environments and the SquashFS/UBI/JFFS2 hand-off, with the same limits,
+  file names, warnings and notes, and the path guard (`safe_join`, `safe_dir`) with it.
+  `FallbackExtractor`, `Limits`, `UnsafePathError` and `ExtractionLimitError` keep their
+  Python API; the GIL is released while it works. Decompression uses zlib-rs and
+  libbz2-rs-sys (Rust ports of zlib and libbzip2) and liblzma built from its vendored
+  sources. Corrupt tar, ZIP, bzip2 or LZMA data inside an archive is now a warning on that
+  archive or member instead of an exception that ended the whole unpack.
 - `pip install hwntools` now installs fwsift, bootlint, baudhound and mcpwarden as well (they
   were only in the `tools` extra). They come as prebuilt binaries from PyPI and are limited to
   the platforms that have wheels (Linux x86_64/aarch64 with glibc or musl, macOS x86_64/arm64,

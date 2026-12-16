@@ -308,10 +308,11 @@ with PtyBridge(FakeUBoot(memory=open("flash.bin", "rb").read())) as bridge:
    Only a private directory holding the image (read-only) and the output directory are mounted;
    other files next to the image stay invisible to the container.
 3. **`binwalk`** (v2 and v3 flag sets are detected).
-4. **built-in pure-Python extractor**: uImage (header and data CRC check), gzip/xz/lzma/bzip2,
-   FIT/DTB carving, kernel `IKCFG` configs, CRC-verified U-Boot environments, tar, cpio and ZIP,
-   and SquashFS/UBI/JFFS2 through `unsquashfs`/`ubireader_extract_files`/`jefferson` when
-   installed (otherwise it tells you what to install).
+4. **built-in extractor** (part of the Rust core): uImage (header and data CRC check),
+   gzip/xz/lzma/bzip2, FIT/DTB carving, kernel `IKCFG` configs, CRC-verified U-Boot
+   environments, tar, cpio and ZIP, and SquashFS/UBI/JFFS2 through
+   `unsquashfs`/`ubireader_extract_files`/`jefferson` when installed (otherwise it tells you
+   what to install).
 
 Use `backend="docker"` or `HWNTOOLS_UNBLOB_DOCKER=1` to start with Docker. After an external
 extractor runs, hwntools post-scans the files it left unidentified to find U-Boot environments,
