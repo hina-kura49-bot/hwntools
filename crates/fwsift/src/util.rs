@@ -132,6 +132,40 @@ pub fn version_lt(a: &str, b: &str) -> bool {
     false
 }
 
+/// Render a string from the firmware for a terminal or log: C0 controls (ESC, newline,
+/// tab...), DEL and C1 controls become `\xNN`, so that file names and file contents can
+/// neither drive the terminal nor forge extra report lines. Everything else is kept.
+pub fn escape_control(s: &str) -> std::borrow::Cow<'_, str> {
+    use std::fmt::Write as _;
+    let is_control = |c: char| c < '\u{20}' || ('\u{7f}'..='\u{9f}').contains(&c);
+    if !s.chars().any(is_control) {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        if is_control(c) {
+            let _ = write!(out, "\\x{:02x}", c as u32);
+        } else {
+            out.push(c);
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+/// Percent-encode one path segment for a URI (RFC 3986 unreserved characters are kept).
+pub fn uri_encode_segment(segment: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(segment.len());
+    for b in segment.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,5 +200,23 @@ mod tests {
         assert_eq!(extension("/a/model.TFLite").as_deref(), Some("tflite"));
         assert_eq!(extension("/a/.profile"), None);
         assert_eq!(file_name("/etc/shadow"), "shadow");
+    }
+
+    #[test]
+    fn control_characters_are_escaped() {
+        assert_eq!(escape_control("plain / path é"), "plain / path é");
+        assert_eq!(
+            escape_control("a\x1b[2J\nb\tc\x7f\u{9b}d\0"),
+            "a\\x1b[2J\\x0ab\\x09c\\x7f\\x9bd\\x00"
+        );
+    }
+
+    #[test]
+    fn uri_segments_are_percent_encoded() {
+        assert_eq!(uri_encode_segment("lib-1.0_x~"), "lib-1.0_x~");
+        assert_eq!(
+            uri_encode_segment("a b#c?%2e\né"),
+            "a%20b%23c%3F%252e%0A%C3%A9"
+        );
     }
 }
