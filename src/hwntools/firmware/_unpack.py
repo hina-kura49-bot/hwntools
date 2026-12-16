@@ -30,7 +30,7 @@ from ..context import context
 from ..exceptions import HwnError, ToolNotFoundError
 from ..log import log
 from ._fallback import FallbackExtractor, Limits
-from ._safe import ExtractionLimitError
+from ._safe import ExtractionLimitError, UnsafePathError
 
 __all__ = ["DOCKER_IMAGE", "UnpackResult", "classify_tree", "docker_available", "unpack"]
 
@@ -395,16 +395,30 @@ def _postscan(outdir: Path, limits: Limits, timeout: float) -> tuple[list[str], 
     ]
     for chunk in targets:
         fx = FallbackExtractor(outdir, limits, timeout=timeout)
-        sub = chunk.with_name(chunk.name + ".hwn")
+        rel = chunk.relative_to(outdir)
         try:
+            sub = _postscan_dir(chunk)
             fx.extract(chunk.read_bytes(), sub)
+            if sub.is_dir() and not any(sub.iterdir()):
+                sub.rmdir()
         except ExtractionLimitError as exc:
             fx.warnings.append(f"post-scan stopped: {exc}")
-        if sub.exists() and not any(sub.iterdir()):
-            sub.rmdir()
-        warnings += [f"{chunk.relative_to(outdir)}: {w}" for w in fx.warnings]
-        notes += [f"{chunk.relative_to(outdir)}: {n}" for n in fx.notes]
+        except (OSError, UnsafePathError) as exc:
+            # One odd chunk (a name collision, a planted symlink) must not lose the whole unpack.
+            fx.warnings.append(f"post-scan skipped: {exc}")
+        warnings += [f"{rel}: {w}" for w in fx.warnings]
+        notes += [f"{rel}: {n}" for n in fx.notes]
     return warnings, notes
+
+
+def _postscan_dir(chunk: Path) -> Path:
+    """Where the post-scan of *chunk* goes: ``<chunk>.hwn``, or ``<chunk>.N.hwn`` when the
+    extracted tree already has something of that name (a file, a directory or a symlink)."""
+    for suffix in ("", *(f".{n}" for n in range(1, 100))):
+        sub = chunk.with_name(f"{chunk.name}{suffix}.hwn")
+        if not os.path.lexists(sub):
+            return sub  # extract() checks it again: inside outdir, not through a symlink
+    raise UnsafePathError(f"no free post-scan directory name next to {chunk.name!r}")
 
 
 def unpack(
