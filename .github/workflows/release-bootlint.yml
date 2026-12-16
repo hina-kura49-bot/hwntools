@@ -26,6 +26,14 @@ on:
 permissions:
   contents: read
 
+env:
+  # Build tools are pinned so that a release is built with versions that were tried on a pull
+  # request first. Dependabot does not see these two: bump them by hand, in all four
+  # release-<tool>.yml files. The manylinux/musllinux container images that maturin-action
+  # pulls are not pinned.
+  MATURIN_VERSION: v1.16.0
+  RUST_TOOLCHAIN: "1.100.1"
+
 jobs:
   check-version:
     name: Check the tag
@@ -33,6 +41,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # the ancestry check needs history
+      - name: Tagged commit is on main
+        # A tag can be pushed for any commit, also one that never went through review. Only
+        # release what was merged. (The `pypi` environment's protection rules are the real
+        # gate; this catches a tag on the wrong commit before anything is built.)
+        run: |
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          commit=$(git rev-parse "${GITHUB_SHA}^{commit}")
+          if ! git merge-base --is-ancestor "${commit}" origin/main; then
+            echo "::error::tag ${GITHUB_REF_NAME} points at ${commit}, which is not on main"
+            exit 1
+          fi
       - name: Tag matches the Cargo.toml version
         run: |
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "bootlint") | .version')
@@ -43,6 +64,10 @@ jobs:
 
   wheels:
     name: wheel (${{ matrix.target }})
+    # On a tag nothing is built before the tag has been checked. On pull requests and manual
+    # runs check-version is skipped and the build goes ahead.
+    needs: check-version
+    if: ${{ !cancelled() && (needs.check-version.result == 'success' || needs.check-version.result == 'skipped') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -62,7 +87,8 @@ jobs:
           working-directory: crates/bootlint
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux || 'auto' }}
-          rust-toolchain: stable
+          maturin-version: ${{ env.MATURIN_VERSION }}
+          rust-toolchain: ${{ env.RUST_TOOLCHAIN }}
           args: --release --locked --out dist
       - name: Smoke test (install the wheel, run the binary)
         if: matrix.smoke
@@ -79,12 +105,15 @@ jobs:
           if-no-files-found: error
 
   sdist:
+    needs: check-version
+    if: ${{ !cancelled() && (needs.check-version.result == 'success' || needs.check-version.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           working-directory: crates/bootlint
+          maturin-version: ${{ env.MATURIN_VERSION }}
           command: sdist
           args: --out dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -95,6 +124,8 @@ jobs:
 
   publish:
     name: Publish to PyPI
+    # No status function here on purpose: the implicit success() requires check-version,
+    # wheels and sdist to have succeeded (not merely been skipped).
     if: startsWith(github.ref, 'refs/tags/')
     needs: [check-version, wheels, sdist]
     runs-on: ubuntu-latest
