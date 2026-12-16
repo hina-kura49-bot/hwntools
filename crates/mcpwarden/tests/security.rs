@@ -142,7 +142,12 @@ const ESCAPE_CONFIG: &str = r#"{"mcpServers":{
 
 #[test]
 fn text_report_has_no_raw_control_characters() {
-    let dir = tmp_dir("esc\u{1b}[31mdir");
+    // Windows does not allow control characters in file names; the config itself still carries them.
+    let dir = if cfg!(windows) {
+        tmp_dir("escdir")
+    } else {
+        tmp_dir("esc\u{1b}[31mdir")
+    };
     let cfg = dir.join("mcp.json");
     write(&cfg, ESCAPE_CONFIG);
     let rep = scan_configs(&[&cfg]);
