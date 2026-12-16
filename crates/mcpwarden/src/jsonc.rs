@@ -5,98 +5,89 @@
 //! numbers of the remaining content are preserved.
 
 /// Return `input` with comments blanked out and trailing commas removed.
+///
+/// The output has exactly the length of the input: every byte of a comment becomes a space
+/// (newlines stay) and a trailing comma becomes a space. Both passes work on the bytes of the
+/// text, so memory stays at about twice the input.
 pub fn strip(input: &str) -> String {
-    let without_comments = strip_comments(input);
-    strip_trailing_commas(&without_comments)
+    let mut bytes = input.as_bytes().to_vec();
+    blank_comments(&mut bytes);
+    blank_trailing_commas(&mut bytes);
+    // Only whole comments and ASCII commas were replaced by ASCII spaces, so the bytes
+    // are still valid UTF-8; `from_utf8_lossy` keeps this panic-free regardless.
+    match String::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+    }
 }
 
-fn strip_comments(input: &str) -> String {
-    let chars: Vec<char> = input.chars().collect();
-    let mut out = String::with_capacity(input.len());
-    let mut i = 0;
-    let mut in_string = false;
-    while i < chars.len() {
-        let c = chars[i];
-        if in_string {
-            out.push(c);
-            if c == '\\' && i + 1 < chars.len() {
-                out.push(chars[i + 1]);
-                i += 2;
-                continue;
-            }
-            if c == '"' {
-                in_string = false;
-            }
-            i += 1;
-            continue;
+/// Index just past the string literal that opens at `start` (a `"`).
+fn skip_string(b: &[u8], start: usize) -> usize {
+    let mut i = start + 1;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 2,
+            b'"' => return i + 1,
+            _ => i += 1,
         }
-        match (c, chars.get(i + 1)) {
-            ('"', _) => {
-                in_string = true;
-                out.push(c);
-                i += 1;
-            }
-            ('/', Some('/')) => {
-                while i < chars.len() && chars[i] != '\n' {
-                    out.push(' ');
+    }
+    b.len()
+}
+
+fn blank_comments(b: &mut [u8]) {
+    let mut i = 0;
+    while i < b.len() {
+        match (b[i], b.get(i + 1).copied()) {
+            (b'"', _) => i = skip_string(b, i),
+            (b'/', Some(b'/')) => {
+                while i < b.len() && b[i] != b'\n' {
+                    b[i] = b' ';
                     i += 1;
                 }
             }
-            ('/', Some('*')) => {
-                out.push_str("  ");
+            (b'/', Some(b'*')) => {
+                b[i] = b' ';
+                b[i + 1] = b' ';
                 i += 2;
-                while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
-                    out.push(if chars[i] == '\n' { '\n' } else { ' ' });
+                while i < b.len() && !(b[i] == b'*' && b.get(i + 1) == Some(&b'/')) {
+                    if b[i] != b'\n' {
+                        b[i] = b' ';
+                    }
                     i += 1;
                 }
-                if i < chars.len() {
-                    out.push_str("  ");
+                if i < b.len() {
+                    b[i] = b' ';
+                    b[i + 1] = b' ';
                     i += 2;
                 }
             }
-            _ => {
-                out.push(c);
-                i += 1;
-            }
+            _ => i += 1,
         }
     }
-    out
 }
 
-fn strip_trailing_commas(input: &str) -> String {
-    let chars: Vec<char> = input.chars().collect();
-    let mut out = String::with_capacity(input.len());
-    let mut in_string = false;
+fn blank_trailing_commas(b: &mut [u8]) {
     let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        if in_string {
-            out.push(c);
-            if c == '\\' && i + 1 < chars.len() {
-                out.push(chars[i + 1]);
-                i += 2;
+    // Position of a comma that has only been followed by whitespace so far.
+    let mut pending: Option<usize> = None;
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                pending = None;
+                i = skip_string(b, i);
                 continue;
             }
-            if c == '"' {
-                in_string = false;
+            b',' => pending = Some(i),
+            b'}' | b']' => {
+                if let Some(comma) = pending.take() {
+                    b[comma] = b' ';
+                }
             }
-            i += 1;
-            continue;
+            c if c.is_ascii_whitespace() => {}
+            _ => pending = None,
         }
-        if c == '"' {
-            in_string = true;
-        } else if c == ',' {
-            let next = chars[i + 1..].iter().find(|ch| !ch.is_whitespace());
-            if matches!(next, Some('}') | Some(']')) {
-                out.push(' ');
-                i += 1;
-                continue;
-            }
-        }
-        out.push(c);
         i += 1;
     }
-    out
 }
 
 #[cfg(test)]
@@ -122,6 +113,21 @@ mod tests {
     fn keeps_line_numbers() {
         let src = "/* a\nb */\n{}";
         assert_eq!(strip(src).lines().count(), src.lines().count());
+    }
+
+    #[test]
+    fn keeps_length_with_multibyte_text_and_unterminated_input() {
+        for src in [
+            "/* é漢😀 */ {\"a\": \"é\", // ü\n}",
+            "{\"a\": 1, /* never closed é",
+            "{\"a\": \"never closed \\",
+            "[1, 2 , \n ] // x",
+            "/",
+            "",
+        ] {
+            assert_eq!(strip(src).len(), src.len(), "{src:?}");
+        }
+        assert_eq!(strip("[1, 2 , \n ]"), "[1, 2   \n ]");
     }
 
     #[test]
