@@ -1,7 +1,7 @@
 """Pure-Python extraction fallback for common, simple firmware layouts.
 
 Handles: uImage (header + data CRC check, payload decompression), gzip, xz, lzma, bzip2,
-FDT/FIT carving, kernel ``IKCFG`` configs, ``tar`` and ``cpio`` (newc) archives, and hands
+FDT/FIT carving, kernel ``IKCFG`` configs, ``tar``, ``cpio`` (newc) and ZIP archives, and hands
 SquashFS / UBI / JFFS2 to ``unsquashfs`` / ``ubireader_extract_files`` / ``jefferson`` when
 installed. All writes go through :func:`safe_join` and every decompression is bounded.
 """
@@ -16,6 +16,7 @@ import struct
 import subprocess
 import tarfile
 import time
+import zipfile
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,7 +25,7 @@ from typing import Any
 from ..tools._common import which
 from ..util.crc import crc32
 from ._safe import ExtractionLimitError, UnsafePathError, safe_dir, safe_join
-from .analysis import find_signatures
+from .analysis import SignatureMatch, find_signatures
 
 __all__ = ["FallbackExtractor", "Limits"]
 
@@ -269,10 +270,82 @@ class FallbackExtractor:
                 continue
         return count, pos - start
 
+    def _zip_end(self, data: bytes, start: int) -> int | None:
+        """End of the ZIP archive whose first local header is at *start*: the first
+        end-of-central-directory record whose central directory ends right before it."""
+        pos = data.find(b"PK\x05\x06", start)
+        while pos != -1:
+            rec = data[pos : pos + 22]
+            if len(rec) < 22:
+                return None
+            cd_size: int
+            cd_off: int
+            comment: int
+            cd_size, cd_off, comment = struct.unpack("<IIH", rec[12:22])
+            if start + cd_off + cd_size == pos:
+                return min(len(data), pos + 22 + comment)
+            pos = data.find(b"PK\x05\x06", pos + 4)
+        return None
+
+    def _extract_zip(self, data: bytes, start: int, dest: Path) -> int:
+        """Extract the ZIP archive at *start* into *dest*. Returns bytes consumed (0: no ZIP).
+
+        Members go through :func:`safe_join` and the size limits; encrypted members and
+        symlinks are reported, not extracted.
+        """
+        end = self._zip_end(data, start)
+        if end is None:
+            return 0
+        try:
+            zf = zipfile.ZipFile(io.BytesIO(data[start:end]))
+        except (zipfile.BadZipFile, ValueError, OSError):
+            return 0
+        with zf:
+            for info in zf.infolist():
+                self._tick()
+                name = info.filename
+                try:
+                    if info.is_dir():
+                        self._entry()
+                        safe_join(dest, name).mkdir(parents=True, exist_ok=True)
+                        continue
+                    target = safe_join(dest, name)  # refuse ../ and absolute names first
+                    if info.flag_bits & 0x1:
+                        self.warnings.append(f"zip: {name!r} is encrypted, not extracted")
+                        continue
+                    if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                        self.warnings.append(f"zip: {name!r} is a symlink, not extracted")
+                        continue
+                    cap = min(
+                        self.limits.max_stream, max(info.compress_size, 1) * self.limits.max_ratio
+                    )
+                    if info.file_size > cap:
+                        self.warnings.append(f"zip: {name!r} is larger than {cap} bytes, skipped")
+                        continue
+                    with zf.open(info) as fh:
+                        body = fh.read(cap + 1)
+                    if len(body) > cap:
+                        self.warnings.append(f"zip: {name!r} is larger than {cap} bytes, skipped")
+                        continue
+                    self.decompressed += len(body)
+                    if self.decompressed > self.limits.max_decompressed:
+                        raise ExtractionLimitError(
+                            f"decompressed more than {self.limits.max_decompressed} bytes in total"
+                        )
+                    self._write(target.parent, target.name, body)
+                except UnsafePathError as exc:
+                    self.warnings.append(f"zip: skipped unsafe member: {exc}")
+                except (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error) as exc:
+                    self.warnings.append(f"zip: could not extract {name!r}: {exc}")
+                except FileExistsError:
+                    continue
+        return end - start
+
     def _external(
         self, kind: str, data: bytes, offset: int, size: int | None, dirpath: Path
     ) -> int:
-        """Carve *kind* and run its external extractor if installed. Returns bytes consumed."""
+        """Carve *kind* and run its external extractor if installed. Returns bytes consumed:
+        0 when the extractor ran and produced nothing, so that the data is scanned on."""
         blob = data[offset : offset + size] if size else data[offset:]
         img = self._write(dirpath, self._name(kind, offset, ".img"), blob)
         tool, pkg = _EXTERNAL[kind]
@@ -300,6 +373,18 @@ class FallbackExtractor:
                 self.warnings.append(f"{tool} failed on {img.name}: {proc.stderr.strip()[-200:]}")
         except subprocess.TimeoutExpired:
             self.warnings.append(f"{tool} timed out on {img.name}")
+            return len(blob)
+        if not (dest.is_dir() and any(dest.iterdir())):
+            self.warnings.append(
+                f"{kind} at {offset:#x}: {tool} extracted nothing (likely a false positive); "
+                "scanning on after it"
+            )
+            img.unlink()
+            self.written -= len(blob)
+            self.files -= 1
+            if dest.is_dir():
+                dest.rmdir()
+            return 0
         return len(blob)
 
     # ------------------------------------------------------------------ main loop
@@ -329,8 +414,9 @@ class FallbackExtractor:
                 f"data past {matches[-1].offset:#x} was not scanned"
             )
         covered = 0
-        for m in matches:
-            if m.offset < covered:
+        skip: dict[str, int] = {}  # kind -> end of a carve of that kind that gave nothing
+        for i, m in enumerate(matches):
+            if m.offset < covered or m.offset < skip.get(m.name, 0):
                 continue
             self._tick()
             off, kind = m.offset, m.name
@@ -361,8 +447,18 @@ class FallbackExtractor:
                 )
                 if n:
                     covered = off + used
+            elif kind == "zip":
+                used = self._extract_zip(data, off, safe_join(dirpath, f"{off:08x}.zip-root"))
+                if used:
+                    covered = off + used
             elif kind in _EXTERNAL:
-                covered = off + self._external(kind, data, off, m.size, dirpath)
+                end = _unsized_end(matches, i, kind) if not m.size else off + m.size
+                size = end - off if end else None
+                used = self._external(kind, data, off, size, dirpath)
+                if used:
+                    covered = off + used
+                else:
+                    skip[kind] = off + (size or len(data) - off)
 
     _ENV_SIZES = (0x1000, 0x2000, 0x4000, 0x8000, 0x10000, 0x20000, 0x40000)
 
@@ -472,3 +568,16 @@ class FallbackExtractor:
         if kind != "kernel":
             self.extract(payload, sub, depth + 1)
         return off + 64 + size
+
+
+def _unsized_end(matches: list[SignatureMatch], i: int, kind: str) -> int:
+    """Where to stop carving the unsized match ``matches[i]``: at the next match of another
+    kind whose header gave a size (and so was validated), else at the end of the data
+    (returned as 0). A UBI image is never cut: its volumes contain other filesystems."""
+    if kind == "ubi":
+        return 0
+    start = matches[i].offset
+    for m in matches[i + 1 :]:
+        if m.offset > start and m.name != kind and m.size:
+            return m.offset
+    return 0
