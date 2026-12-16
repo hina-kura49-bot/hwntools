@@ -134,8 +134,8 @@ pip install "hwntools[serial]"  # + pyserial for real serial ports
 ```
 
 Python 3.10 or newer. The Python API sits on a Rust core (`hwntools._native`, built from
-`crates/hwntools-core`) that does the data processing: signature scans, entropy, CRCs and console
-parsing so far, with more moving over. It ships compiled inside the wheels for Linux
+`crates/hwntools-core`) that does the data processing: signature scans, entropy, CRCs, console and
+reply parsing, the tubes' receive buffer and their TCP and process transports, and the utilities. It ships compiled inside the wheels for Linux
 (x86_64/aarch64, glibc and musl), macOS and Windows x86_64; elsewhere pip builds it from the
 sdist, which needs a [Rust toolchain](https://rustup.rs). There are no third-party Python
 dependencies besides the Rust tools below. `pip install
@@ -278,7 +278,7 @@ with PtyBridge(FakeUBoot(memory=open("flash.bin", "rb").read())) as bridge:
 | `hwntools.tubes` | `Tube` API (`send`, `sendline`, `recv`, `recvn`, `recvuntil`, `recvline`, `recvregex`, `sendlineafter`, `clean`, `interactive`) with `serial`, `remote` (TCP, optional telnet IAC stripping) and `process` |
 | `hwntools.uboot` | stop autoboot, prompt detection, `run`, `printenv`/`setenv`/`saveenv(force=True)`, `md.b` dump with retries and resume, `inject_bootargs`, `audit_env()` (bootlint) |
 | `hwntools.linux_shell` | prompt classification, login, explicit default-credential check, marker-framed `run`, `read_file` (base64/hexdump/od), `upload` (base64/printf) |
-| `hwntools.uart` *(experimental)* | `autobaud()` on a live port (pure-Python scoring), `autobaud_from_capture()` via baudhound |
+| `hwntools.uart` *(experimental)* | `autobaud()` on a live port (scoring in the Rust core), `autobaud_from_capture()` via baudhound |
 | `hwntools.openocd` *(experimental)* | TCL RPC client: halt/resume/reset/step, registers, read/write memory, chunked dumps, `dump_image`, `load_image`, flash bank read, `flash_write_image(force=True)` |
 | `hwntools.spiflash` *(experimental)* | `Flashrom`: detect, read with double-read verification, `write(force=True)`, `erase(force=True)`, verify |
 | `hwntools.firmware` | entropy map/plot, signature scan (uImage, FIT/DTB, SquashFS, gzip, xz, lzma, ELF, ...), `carve`, `unpack()`, `analyze()`, `scan()` (fwsift) |
@@ -349,9 +349,9 @@ reads twice and compares).
 ## Roadmap
 
 - Move the rest of the data processing to the Rust core (`crates/hwntools-core`): the
-  built-in firmware extractor, then the tubes and the U-Boot, Linux shell and OpenOCD helpers.
-  The Python API stays as it is; the simulator (`hwntools.sim`) stays in Python so that fake
-  devices can be scripted.
+  built-in firmware extractor. The tubes' engine and the pure parts of the U-Boot, Linux shell,
+  OpenOCD, flashrom and autobaud helpers are already there. The Python API stays as it is; the
+  simulator (`hwntools.sim`) stays in Python so that fake devices can be scripted.
 - `md.l`/`md.q` dumps for faster U-Boot reads, `loady`/`loadb` uploads over the console.
 - SWD/JTAG helpers beyond OpenOCD RPC; more U-Boot vendor prompt profiles.
 
