@@ -17,7 +17,7 @@
   <a href="https://scorecard.dev/viewer/?uri=github.com/reflex-hs/hwntools"><img src="https://api.scorecard.dev/projects/github.com/reflex-hs/hwntools/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://hwntools.reflex-hs.jp"><img src="https://img.shields.io/badge/docs-hwntools.reflex--hs.jp-5b4ddb" alt="Documentation"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/reflex-hs/hwntools?color=17172b" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/core-zero%20third--party%20dependencies-17172b" alt="Zero third-party dependencies">
+  <img src="https://img.shields.io/badge/core-Rust%2C%20no%20Python%20dependencies-17172b" alt="Rust core, no Python dependencies">
   <a href="https://github.com/reflex-hs/hwntools/discussions"><img src="https://img.shields.io/github/discussions/reflex-hs/hwntools?color=17172b" alt="GitHub Discussions"></a>
 </p>
 
@@ -133,8 +133,12 @@ pip install hwntools            # core + the Reflex Rust tools (fwsift, bootlint
 pip install "hwntools[serial]"  # + pyserial for real serial ports
 ```
 
-Python 3.10 or newer. The core (tubes over TCP/processes, U-Boot/Linux helpers, OpenOCD,
-firmware analysis, util) is pure Python with zero third-party dependencies. `pip install
+Python 3.10 or newer. The Python API sits on a Rust core (`hwntools._native`, built from
+`crates/hwntools-core`) that does the data processing: signature scans, entropy, CRCs and console
+parsing so far, with more moving over. It ships compiled inside the wheels for Linux
+(x86_64/aarch64, glibc and musl), macOS and Windows x86_64; elsewhere pip builds it from the
+sdist, which needs a [Rust toolchain](https://rustup.rs). There are no third-party Python
+dependencies besides the Rust tools below. `pip install
 hwntools` also installs the four Reflex Rust tools that live in this repository (fwsift,
 bootlint, baudhound, mcpwarden) as prebuilt binaries on Linux (x86_64/aarch64, glibc and
 musl), macOS and Windows x86_64, no Rust toolchain needed. On other platforms they are skipped;
@@ -344,12 +348,10 @@ reads twice and compares).
 
 ## Roadmap
 
-- Optional accelerated backend: heavy, side-effect-free functions (entropy and signature
-  scanning, FDT/U-Boot env parsing, capture/UART decoding) are kept as pure functions with
-  plain types (`bytes` in, lists/dataclasses out) in their own modules (`firmware.analysis`,
-  `parsing`). `hwntools._backend` looks for an optional compiled `hwntools._native` module
-  (for example PyO3 bindings to the Reflex Rust libraries) and falls back to Python when it is
-  missing. No compiled code ships today.
+- Move the rest of the data processing to the Rust core (`crates/hwntools-core`): the
+  built-in firmware extractor, then the tubes and the U-Boot, Linux shell and OpenOCD helpers.
+  The Python API stays as it is; the simulator (`hwntools.sim`) stays in Python so that fake
+  devices can be scripted.
 - `md.l`/`md.q` dumps for faster U-Boot reads, `loady`/`loadb` uploads over the console.
 - SWD/JTAG helpers beyond OpenOCD RPC; more U-Boot vendor prompt profiles.
 

@@ -16,3 +16,7 @@ coverage.xml
 # MkDocs build output
 site/
 /target
+
+# The compiled Rust core (maturin develop / pip install -e .)
+src/hwntools/_native*.so
+src/hwntools/_native*.pyd

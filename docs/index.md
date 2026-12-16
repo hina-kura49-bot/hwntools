@@ -58,7 +58,7 @@ pip install hwntools            # core + the Reflex Rust tools (prebuilt, no Rus
 pip install "hwntools[serial]"  # + pyserial for real serial ports
 ```
 
-Python 3.10 or newer. The core has zero third-party dependencies. See
+Python 3.10 or newer, with a Rust core inside the wheels and no third-party Python dependencies. See
 [Installation](getting-started/installation.md) for the optional external programs.
 
 ## What it covers

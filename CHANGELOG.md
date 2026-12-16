@@ -43,6 +43,15 @@ connected devices as hostile input.
   that are not on `main` and pin maturin, the Rust toolchain, `build` and `twine`.
 
 ### Changed
+- **The data processing moves to Rust.** A Rust core, `hwntools._native` (built from
+  `crates/hwntools-core` with PyO3 bindings in `crates/hwntools-py`), now does the signature
+  scan (`find_signatures`, about 13x faster), entropy (about 30x), the CRCs (CRC-32C about
+  100x) and the `md.b` / `printenv` parsers, with results identical to the Python code they
+  replace. The Python API is unchanged. Wheels are built per platform by maturin (abi3, one
+  per platform for every Python from 3.10); building from the sdist needs a Rust toolchain.
+  `Signature.parse` also takes the name of a built-in parser (`"uimage"`, `"jffs2"`, ...);
+  custom Python parsers still work. The `HWNTOOLS_NO_NATIVE` switch and
+  `hwntools._backend` are gone: there is no second, pure-Python implementation.
 - `pip install hwntools` now installs fwsift, bootlint, baudhound and mcpwarden as well (they
   were only in the `tools` extra). They come as prebuilt binaries from PyPI and are limited to
   the platforms that have wheels (Linux x86_64/aarch64 with glibc or musl, macOS x86_64/arm64,

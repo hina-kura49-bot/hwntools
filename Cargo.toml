@@ -1,8 +1,14 @@
-# Cargo workspace for the Rust tools that ship with hwntools. Each crate keeps its own
-# Cargo.toml, README, CHANGELOG and licenses, and is still released on its own (see RELEASING.md).
-# The Python package itself is built by hatchling from pyproject.toml and does not use Cargo.
+# Cargo workspace: the Rust core of hwntools and the Rust tools that ship with it.
+#
+# - crates/hwntools-core: the data processing behind the Python API (signatures, entropy, CRCs,
+#   ...); crates/hwntools-py: its Python bindings, built by maturin from the top-level
+#   pyproject.toml into hwntools._native.
+# - The tools (fwsift, bootlint, baudhound, mcpwarden) keep their own Cargo.toml, README,
+#   CHANGELOG and licenses, and are still released on their own (see RELEASING.md).
 [workspace]
 members = [
+  "crates/hwntools-core",
+  "crates/hwntools-py",
   "crates/fwsift",
   "crates/bootlint",
   "crates/baudhound",

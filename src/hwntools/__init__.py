@@ -12,7 +12,8 @@ Linux shells over serial, OpenOCD/JTAG, SPI flash via flashrom, and firmware tri
     ub.interrupt()
     ub.dump(0x82000000, 0x100000, out="kernel.bin")
 
-The core has no third-party dependencies; serial support needs ``hwntools[serial]``.
+The data processing runs in a Rust core (``hwntools._native``); there are no third-party Python
+dependencies. Serial support needs ``hwntools[serial]``.
 """
 
 from __future__ import annotations

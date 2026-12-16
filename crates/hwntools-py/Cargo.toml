@@ -1,0 +1,31 @@
+[package]
+name = "hwntools-py"
+version = "0.4.0"
+edition = "2021"
+description = "Python bindings (hwntools._native) for hwntools-core"
+license = "MIT"
+authors = ["Reflex Hardware Security"]
+repository = "https://github.com/reflex-hs/hwntools"
+rust-version = "1.88"
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+# The tests live in crates/hwntools-core and in the Python test suite (tests/).
+test = false
+doctest = false
+
+[features]
+# An extension module does not link libpython: the interpreter that imports it provides the
+# symbols. On by default so that `cargo build --workspace` works without Python headers.
+default = ["extension-module"]
+extension-module = ["pyo3/extension-module"]
+
+[dependencies]
+hwntools-core = { version = "0.4.0", path = "../hwntools-core" }
+# abi3: one wheel per platform for every CPython from 3.10 on.
+pyo3 = { version = "0.30", features = ["abi3-py310"] }
+
+[build-dependencies]
+pyo3-build-config = "0.30"

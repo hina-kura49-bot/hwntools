@@ -4,21 +4,34 @@ name: release
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths:
+      - pyproject.toml
+      - Cargo.toml
+      - Cargo.lock
+      - crates/hwntools-core/**
+      - crates/hwntools-py/**
+      - .github/workflows/release.yml
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  # Pinned like in release-<tool>.yml; bump them by hand in all five release workflows.
+  MATURIN_VERSION: v1.16.0
+  RUST_TOOLCHAIN: "1.100.1"
+
 jobs:
-  build:
+  check:
+    name: Check the tag
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0 # the ancestry check needs history
       - name: Tagged commit is on main
-        # A tag can be pushed for any commit, also one that never went through review. Only
-        # release what was merged. (The `pypi` environment's protection rules are the real
-        # gate; this catches a tag on the wrong commit before anything is built.)
         run: |
           git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
           commit=$(git rev-parse "${GITHUB_SHA}^{commit}")
@@ -26,14 +39,12 @@ jobs:
             echo "::error::tag ${GITHUB_REF_NAME} points at ${commit}, which is not on main"
             exit 1
           fi
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: "3.12"
       - name: Check that the tag matches the package version
         run: |
-          version=$(python -c 'import re, pathlib; print(re.search(r"__version__ = \"(.+?)\"", pathlib.Path("src/hwntools/__about__.py").read_text()).group(1))')
-          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
-            echo "::error::tag ${GITHUB_REF_NAME} does not match __version__ ${version}"
+          version=$(python3 -c 'import re, pathlib; print(re.search(r"__version__ = \"(.+?)\"", pathlib.Path("src/hwntools/__about__.py").read_text()).group(1))')
+          cargo_version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "hwntools-py") | .version')
+          if [ "v${version}" != "${GITHUB_REF_NAME}" ] || [ "${cargo_version}" != "${version}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME}, __version__ ${version} and crates/hwntools-py ${cargo_version} must match"
             exit 1
           fi
       - name: Check that CHANGELOG.md has a dated entry for this version
@@ -43,19 +54,75 @@ jobs:
             echo "::error::CHANGELOG.md needs a '## [${version}] - YYYY-MM-DD' heading"
             exit 1
           fi
-      # Pinned so that the release is built with the versions that were tried before; bump
-      # them by hand (Dependabot does not see this line).
-      - run: python -m pip install build==1.6.1 twine==7.0.0
-      - run: python -m build
-      - run: twine check --strict dist/*
+
+  wheels:
+    name: wheel (${{ matrix.target }})
+    # The Rust core (hwntools._native) is compiled per platform. It is an abi3 module, so one
+    # wheel per platform serves every CPython from 3.10 on.
+    needs: check
+    if: ${{ !cancelled() && (needs.check.result == 'success' || needs.check.result == 'skipped') }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, manylinux: "2_17", smoke: true }
+          - { os: ubuntu-latest, target: aarch64-unknown-linux-gnu, manylinux: "2_17" }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, manylinux: musllinux_1_2 }
+          - { os: ubuntu-latest, target: aarch64-unknown-linux-musl, manylinux: musllinux_1_2 }
+          - { os: macos-latest, target: aarch64-apple-darwin, smoke: true }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, smoke: true }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux || 'auto' }}
+          maturin-version: ${{ env.MATURIN_VERSION }}
+          rust-toolchain: ${{ env.RUST_TOOLCHAIN }}
+          args: --release --locked --out dist
+      - name: Smoke test (install the wheel, import the Rust core)
+        if: matrix.smoke
+        shell: bash
+        run: |
+          python3 -m venv smoke 2>/dev/null || python -m venv smoke
+          bin=smoke/bin; [ -d "$bin" ] || bin=smoke/Scripts
+          "$bin/python" -m pip install dist/*.whl
+          "$bin/python" -c "from hwntools.util import crc32; assert crc32(b'123456789') == 0xCBF43926"
+          "$bin/hwn" --version
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: dist
-          path: dist/
+          name: hwntools-wheels-${{ matrix.target }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  sdist:
+    needs: check
+    if: ${{ !cancelled() && (needs.check.result == 'success' || needs.check.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          maturin-version: ${{ env.MATURIN_VERSION }}
+          command: sdist
+          args: --out dist
+      - name: Build a wheel from the sdist (it must carry the whole Rust core)
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip wheel --no-deps -w built dist/*.tar.gz
+      - run: python3 -m pip install twine && python3 -m twine check --strict dist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: hwntools-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
 
   publish:
     name: Publish to PyPI
-    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [check, wheels, sdist]
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -65,8 +132,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: dist
-          path: dist/
+          pattern: hwntools-*
+          path: dist
+          merge-multiple: true
+      - run: ls -l dist
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
 
   github-release:
@@ -79,8 +148,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: dist
-          path: dist/
+          pattern: hwntools-*
+          path: dist
+          merge-multiple: true
       - name: Extract release notes from CHANGELOG.md
         run: |
           version="${GITHUB_REF_NAME#v}"

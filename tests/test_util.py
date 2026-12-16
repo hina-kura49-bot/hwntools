@@ -216,15 +216,3 @@ def test_hex_base64_chunks_printable() -> None:
         list(chunks(b"a", 0))
     assert printable_ratio(b"") == 0.0
     assert printable_ratio(b"ab\x00\xff") == 0.5
-
-
-def test_native_backend_hook(monkeypatch: pytest.MonkeyPatch) -> None:
-    from hwntools import _backend
-
-    _backend._module.cache_clear()
-    monkeypatch.setenv("HWNTOOLS_NO_NATIVE", "1")
-    assert _backend.native("entropy_map") is None
-    _backend._module.cache_clear()
-    monkeypatch.delenv("HWNTOOLS_NO_NATIVE")
-    assert _backend.native("entropy_map") is None  # no compiled module ships yet
-    _backend._module.cache_clear()

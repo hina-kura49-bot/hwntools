@@ -47,8 +47,12 @@ until they moved here with their history.
 
 ## Development setup
 
-hwntools needs Python 3.10 or newer. Its core has no third-party runtime dependencies; the only
-dependencies are the four Rust tools from `crates/`, installed from PyPI as prebuilt wheels.
+hwntools needs Python 3.10 or newer and a [Rust toolchain](https://rustup.rs) (1.88 or newer):
+the Python API calls a Rust core, `hwntools._native`, built from `crates/hwntools-core` (the
+code) and `crates/hwntools-py` (the PyO3 bindings) by [maturin](https://www.maturin.rs).
+`pip install -e .` compiles it. After changing Rust code, run `maturin develop --release` (or
+`pip install -e .` again) before `pytest`. The only runtime dependencies are the four Rust
+tools from `crates/`, installed from PyPI as prebuilt wheels.
 
 With [uv](https://docs.astral.sh/uv/):
 
@@ -69,9 +73,18 @@ pip install -e ".[dev,docs]"
 ```
 
 You do not need any hardware, and you do not need the external programs (`flashrom`,
-`openocd`, `unblob`) or a Rust toolchain to run the Python test suite. The tests use fake tools
+`openocd`, `unblob`) to run the Python test suite. The tests use fake tools
 and hide the real Rust binaries that `pip install -e .` puts next to python (see
 `tests/conftest.py`).
+
+## Working on the Rust core
+
+New data processing goes into `crates/hwntools-core` as plain Rust (byte slices in, plain
+values out, no Python types), with unit tests there. `crates/hwntools-py` only converts
+arguments and results and releases the GIL for heavy work; `src/hwntools/_native.pyi` gives
+mypy the types. The Python module keeps the public API (dataclasses, defaults, argument
+checks, docstrings) and calls `_native`. The Python test suite is the specification: a port
+must pass it unchanged.
 
 ## Working on the Rust tools
 

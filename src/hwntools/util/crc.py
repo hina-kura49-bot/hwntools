@@ -1,8 +1,8 @@
-"""CRC helpers: a generic parametrised CRC plus common presets."""
+"""CRC helpers: a generic parametrised CRC plus common presets (computed in Rust)."""
 
 from __future__ import annotations
 
-import zlib
+from .. import _native
 
 __all__ = [
     "crc8",
@@ -14,14 +14,6 @@ __all__ = [
     "crc32c",
     "crc_generic",
 ]
-
-
-def _reflect(value: int, width: int) -> int:
-    out = 0
-    for _ in range(width):
-        out = (out << 1) | (value & 1)
-        value >>= 1
-    return out
 
 
 def crc_generic(
@@ -37,29 +29,16 @@ def crc_generic(
     if not 1 <= width <= 64:
         raise ValueError("width must be between 1 and 64")
     mask = (1 << width) - 1
-    top = 1 << (width - 1)
-    crc = init & mask
-    for byte in data:
-        if refin:
-            byte = _reflect(byte, 8)
-        if width >= 8:
-            crc ^= byte << (width - 8)
-            for _ in range(8):
-                crc = ((crc << 1) ^ poly) if crc & top else (crc << 1)
-                crc &= mask
-        else:
-            for i in range(7, -1, -1):
-                bit = (byte >> i) & 1
-                fb = bool(crc & top) ^ bool(bit)
-                crc = ((crc << 1) & mask) ^ (poly if fb else 0)
-    if refout:
-        crc = _reflect(crc, width)
-    return (crc ^ xorout) & mask
+    return int(
+        _native.crc_generic(
+            bytes(data), width, poly & mask, init & mask, refin, refout, xorout & mask
+        )
+    )
 
 
 def crc32(data: bytes, init: int = 0) -> int:
     """Standard CRC-32 (zlib/IEEE 802.3, as used by U-Boot env and uImage headers)."""
-    return zlib.crc32(data, init) & 0xFFFFFFFF
+    return int(_native.crc32(bytes(data), init & 0xFFFFFFFF))
 
 
 def crc32c(data: bytes) -> int:
