@@ -12,7 +12,6 @@ import bz2
 import io
 import lzma
 import os
-import shutil
 import struct
 import subprocess
 import tarfile
@@ -22,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..tools._common import which
 from ..util.crc import crc32
 from ._safe import ExtractionLimitError, UnsafePathError, safe_dir, safe_join
 from .analysis import find_signatures
@@ -276,7 +276,7 @@ class FallbackExtractor:
         blob = data[offset : offset + size] if size else data[offset:]
         img = self._write(dirpath, self._name(kind, offset, ".img"), blob)
         tool, pkg = _EXTERNAL[kind]
-        exe = shutil.which(tool)
+        exe = which(tool)
         if exe is None:
             self.missing_tools.add(pkg)
             self.warnings.append(

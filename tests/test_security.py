@@ -389,3 +389,171 @@ def test_docker_sees_only_the_image_and_odd_paths_work(
     assert not any(str(indir) in arg for arg in run)
     assert run[run.index("--user") + 1] == f"{os.getuid()}:{os.getgid()}"
     assert image.read_bytes() == b"\xa5" * 64
+
+
+# ---------------------------------------------------------------- external tool arguments
+
+
+@pytest.fixture
+def recorded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Fake Rust tools on PATH that log their argv and print an empty JSON report."""
+    from .fake_tools import FAKE_JSON_TOOL
+
+    bindir = tmp_path / "bin"
+    empty = tmp_path / "empty.json"
+    empty.write_text("{}")
+    for name in ("fwsift", "bootlint", "baudhound", "mcpwarden"):
+        install_script(bindir, name, FAKE_JSON_TOOL)
+        monkeypatch.setenv(f"FAKE_{name.upper()}_JSON", str(empty))
+    monkeypatch.setenv("PATH", str(bindir))
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "argv.log"))
+    return tmp_path / "argv.log"
+
+
+def _last_argv(log: Path) -> list[str]:
+    import json
+
+    argv: list[str] = json.loads(log.read_text().splitlines()[-1])
+    return argv
+
+
+@posix_only
+def test_tool_paths_cannot_be_taken_for_options(recorded: Path) -> None:
+    from hwntools.tools import baudhound, bootlint, fwsift, mcpwarden
+
+    evil = "--output=/tmp/hwn-owned"
+
+    fwsift.scan(evil, image=evil, min_severity="low", extra_args=("--all",))
+    argv = _last_argv(recorded)
+    assert argv[-2:] == ["--", evil]
+    assert f"--image={evil}" in argv
+    assert evil not in argv[:-2]
+    assert argv.index("--all") < argv.index("--")
+
+    bootlint.audit([evil, "-x"], type="env")
+    argv = _last_argv(recorded)
+    assert argv[-3:] == ["--", evil, "-x"]
+    assert evil not in argv[:-3]
+
+    baudhound.analyze([evil], samplerate="24M", channels=["-1"])
+    argv = _last_argv(recorded)
+    assert argv[-2:] == ["--", evil]
+    assert "--channel=-1" in argv
+
+    mcpwarden.scan([evil], tools=[evil], source=evil, ignore=["-r"])
+    argv = _last_argv(recorded)
+    assert argv[1] == "scan"
+    assert argv[-2:] == ["--", evil]
+    assert f"--tools={evil}" in argv
+    assert f"--source={evil}" in argv
+    assert "--ignore=-r" in argv
+    assert evil not in argv[:-2]
+
+    mcpwarden.scan(tools=["t.json"])
+    assert "--" not in _last_argv(recorded)
+
+
+def _real_dirs() -> list[str]:
+    return [d for d in os.environ.get("HWNTOOLS_TEST_BIN_DIRS", "").split(os.pathsep) if d]
+
+
+@pytest.mark.skipif(not _real_dirs(), reason="set HWNTOOLS_TEST_BIN_DIRS to run against real tools")
+def test_real_tools_take_option_like_paths_as_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hwntools.tools import ToolError, baudhound, bootlint, fwsift, mcpwarden
+
+    monkeypatch.setenv("PATH", os.pathsep.join([*_real_dirs(), os.environ.get("PATH", "")]))
+    monkeypatch.chdir(tmp_path)
+    owned = tmp_path / "owned"
+    evil = f"--output={owned}"
+    (tmp_path / evil.replace("/", "_")).write_text("bootdelay=3\n")
+    for call in (
+        lambda: mcpwarden.scan([evil]),
+        lambda: mcpwarden.scan(tools=[evil]),
+        lambda: fwsift.scan(evil),
+        lambda: bootlint.audit(evil, type="env"),
+        lambda: baudhound.analyze(evil),
+    ):
+        with pytest.raises(
+            ToolError, match=r"(?i)no such file|not found|cannot|does not exist|os error|failed"
+        ):
+            call()
+    assert not owned.exists()
+    # A real file whose name looks like an option is analysed, not parsed as one.
+    odd = tmp_path / "--json"
+    odd.write_text("bootdelay=3\nbootcmd=bootm\n")
+    assert bootlint.audit("--json", type="env").files
+
+
+@posix_only
+def test_flashrom_gets_dash_names_as_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hwntools import Flashrom
+
+    from .fake_tools import FAKE_FLASHROM
+
+    install_script(tmp_path / "bin", "flashrom", FAKE_FLASHROM)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    chip = tmp_path / "chip.bin"
+    chip.write_bytes(b"\x00" * 16)
+    monkeypatch.setenv("FAKE_FLASH_IMAGE", str(chip))
+    monkeypatch.setenv("FAKE_FLASH_LOG", str(tmp_path / "log.txt"))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "-E").write_bytes(b"\x00" * 16)
+    fr = Flashrom("ch341a_spi")
+    fr.verify("-E")
+    fr.write("-E", force=True)
+    lines = (tmp_path / "log.txt").read_text().splitlines()
+    assert lines[-2].split()[-2:] == ["-v", "./-E"]
+    assert "-w ./-E" in lines[-1]
+    fr.verify(chip)
+    assert (tmp_path / "log.txt").read_text().splitlines()[-1].split()[-1] == str(chip)
+
+
+# ---------------------------------------------------------------- tool lookup
+
+
+@posix_only
+def test_find_tool_prefers_known_install_dirs_over_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hwntools.tools import _common, find_tool
+
+    from .fake_tools import FAKE_JSON_TOOL
+
+    on_path = install_script(tmp_path / "elsewhere", "bootlint", FAKE_JSON_TOOL)
+    install_script(tmp_path / "elsewhere", "fwsift", FAKE_JSON_TOOL)
+    install_script(tmp_path / "elsewhere", "baudhound", FAKE_JSON_TOOL)
+    user = install_script(tmp_path / "user-bin", "bootlint", FAKE_JSON_TOOL)
+    cargo = install_script(tmp_path / "cargo" / "bin", "fwsift", FAKE_JSON_TOOL)
+    monkeypatch.setenv("PATH", str(on_path.parent))
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path / "cargo"))
+    monkeypatch.setattr(_common, "_script_dirs", lambda: [tmp_path / "venv-bin", user.parent])
+    assert find_tool("bootlint") == str(user)  # pip install --user before PATH
+    assert find_tool("fwsift") == str(cargo)  # cargo install before PATH
+    assert find_tool("baudhound") == str(on_path.parent / "baudhound")  # PATH still works
+
+
+@posix_only
+def test_tools_in_the_working_directory_are_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hwntools import ToolNotFoundError
+    from hwntools.tools import _common, find_tool
+
+    from .fake_tools import FAKE_JSON_TOOL
+
+    work = tmp_path / "extracted-firmware"
+    for name in ("fwsift", "unblob", "flashrom"):
+        install_script(work, name, FAKE_JSON_TOOL)
+    monkeypatch.chdir(work)
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path / "cargo"))
+    for path in (".", "", f"{os.pathsep}{tmp_path / 'empty'}", "bin/.."):
+        monkeypatch.setenv("PATH", path)
+        with pytest.raises(ToolNotFoundError):
+            find_tool("fwsift")
+        assert _common.which("unblob") is None
+        assert _common.which("flashrom") is None
+    monkeypatch.setenv("PATH", str(work))  # named in full: the user's choice
+    assert find_tool("fwsift") == str(work / "fwsift")
+    assert _common.which("./unblob") is not None  # so is an explicit path

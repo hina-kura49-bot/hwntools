@@ -172,9 +172,10 @@ def test_fwsift_findings_exit1_is_not_an_error(
     assert rep.hardening
     assert rep.stats
     args = argv_log(tmp_path)[0]
-    assert args[:3] == ["FWSIFT", str(tmp_path), "--json"]
-    for flag in ("--osv", "--image", "--min-severity", "--max-file-size", "--all"):
-        assert flag in args
+    assert args[:2] == ["FWSIFT", "--json"]
+    assert args[-2:] == ["--", str(tmp_path)]
+    for flag in ("--osv", "--image=", "--min-severity=", "--max-file-size", "--all"):
+        assert any(a.startswith(flag) for a in args)
 
 
 def test_fwsift_image_mode(bindir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -236,10 +237,10 @@ def test_bootlint_findings(bindir: Path, tmp_path: Path, monkeypatch: pytest.Mon
     assert f.path == rep.files[0].path
     assert rep.summary["total"] == len(rep.findings)
     args = argv_log(tmp_path)[0]
-    assert args[1:3] == [str(tmp_path / "env.txt"), "--json"]
-    assert args[3:5] == ["--type", "env"]
-    assert "--env-size" in args
-    assert "--env-offset" in args
+    assert args[1:3] == ["--json", "--type=env"]
+    assert args[-2:] == ["--", str(tmp_path / "env.txt")]
+    assert any(a.startswith("--env-size=") for a in args)
+    assert any(a.startswith("--env-offset=") for a in args)
 
 
 def test_bootlint_multi_with_score(
@@ -311,9 +312,9 @@ def test_baudhound_analyze(bindir: Path, tmp_path: Path, monkeypatch: pytest.Mon
     assert all(f.severity == "info" for f in rep.findings)
     assert any(t.startswith(("uboot", "kernel", "login", "root")) for t in tags)
     args = argv_log(tmp_path)[0]
-    assert args.count("--channel") == 2
-    assert "--samplerate" in args
-    assert "--top" in args
+    assert sum(a.startswith("--channel=") for a in args) == 2
+    assert any(a.startswith("--samplerate=") for a in args)
+    assert any(a.startswith("--top=") for a in args)
 
 
 def test_baudhound_clean_and_nonstandard(
@@ -375,10 +376,10 @@ def test_mcpwarden_tools_only(
     assert top.line == 19
     args = argv_log(tmp_path)[0]
     assert args[1] == "scan"
-    assert ["--tools", str(tmp_path / "poisoned.json")] == args[2:4]
+    assert args[2] == f"--tools={tmp_path / 'poisoned.json'}"
     i = args.index("--fail-on")
     assert args[i + 1] == "none"
-    assert args[-2:] == ["--ignore", "MCP013"]
+    assert args[-1] == "--ignore=MCP013"
 
 
 def test_mcpwarden_config_source_warnings(
@@ -411,8 +412,9 @@ def test_uboot_audit_env(bindir: Path, tmp_path: Path, monkeypatch: pytest.Monke
     rep = ub.audit_env()
     assert rep.findings
     args = argv_log(tmp_path)[0]
-    assert args[-2:] == ["--type", "env"]
-    assert args[1].endswith("uboot-env.txt")
+    assert "--type=env" in args
+    assert args[-2] == "--"
+    assert args[-1].endswith("uboot-env.txt")
     rep2 = ub.audit_env({"bootdelay": "0"})
     assert rep2.files
 
