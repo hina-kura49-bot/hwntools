@@ -126,7 +126,9 @@ fn analyze_env(e: &env::Env) -> Analysis {
     a.details.extend(e.notes.iter().cloned());
     for k in ["bootcmd", "bootdelay", "bootargs"] {
         if let Some(v) = e.get(k) {
-            a.details.push(format!("{k}={v}"));
+            // Boot commands and kernel arguments can carry credentials.
+            a.details
+                .push(format!("{k}={}", finding::redact_secrets(v)));
         }
     }
     let (findings, notes) = env::analyze_with_notes(e);
