@@ -5,8 +5,9 @@ Backend order for ``backend="auto"``:
 1. native ``unblob`` (if on PATH). If it reports missing extractors or failed chunks for
    filesystem formats (typically SquashFS without ``sasquatch`` on macOS), the Docker
    image is tried next.
-2. ``unblob`` in Docker (``ghcr.io/onekey-sec/unblob``), run with ``--network none``, the
-   input directory mounted read-only and only the output directory writable.
+2. ``unblob`` in Docker (``ghcr.io/onekey-sec/unblob``), run with ``--network none``. The
+   container sees a private directory holding only the image (read-only) and the output
+   directory (writable), nothing else of the host.
 3. ``binwalk`` (v2 or v3).
 4. The built-in pure-Python fallback (:mod:`hwntools.firmware._fallback`).
 
@@ -15,12 +16,14 @@ Set ``HWNTOOLS_UNBLOB_DOCKER=1`` (or ``backend="docker"``) to go to Docker first
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
-import sys
+import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -312,6 +315,17 @@ def _unblob_native(exe: str, image: Path, outdir: Path, timeout: float) -> tuple
     return data, _unblob_problems(data)
 
 
+def _bind_mount(source: Path, target: str, readonly: bool = False) -> str:
+    """A ``docker run --mount`` value. Unlike ``-v src:dst`` it copes with ``:`` in *source*;
+    the CSV quoting takes care of commas and quotes."""
+    fields = ["type=bind", f"source={source}", f"target={target}"]
+    if readonly:
+        fields.append("readonly")
+    buf = io.StringIO()
+    csv.writer(buf, lineterminator="").writerow(fields)
+    return buf.getvalue()
+
+
 def _unblob_docker(
     image: Path, outdir: Path, timeout: float, docker_image: str
 ) -> tuple[Any, list[str]]:
@@ -320,30 +334,39 @@ def _unblob_docker(
         raise ToolNotFoundError("docker not found on PATH")
     meta = outdir / _META
     meta.mkdir(exist_ok=True)
-    argv = [
-        exe,
-        "run",
-        "--rm",
-        "--network",
-        "none",
-        "-v",
-        f"{image.parent}:/data/input:ro",
-        "-v",
-        f"{outdir}:/data/output",
-    ]
-    if sys.platform.startswith("linux") and hasattr(os, "getuid"):
-        argv += ["--user", f"{os.getuid()}:{os.getgid()}"]
-    argv += [
-        docker_image,
-        "-e",
-        "/data/output",
-        "--report",
-        f"/data/output/{_META}/unblob-report.json",
-        "--log",
-        "/tmp/unblob.log",
-        f"/data/input/{image.name}",
-    ]
-    proc = _run(argv, timeout)
+    # The container only gets the image, not the directory it lies in: whatever else is in
+    # ~/Downloads is none of an extractor's business while it parses hostile input.
+    with tempfile.TemporaryDirectory(prefix="hwn-unblob-") as tmp:
+        stage = Path(tmp).resolve()
+        staged = stage / image.name
+        try:
+            os.link(image, staged)
+        except OSError:  # another filesystem, or hard links not allowed
+            shutil.copyfile(image, staged)
+        argv = [
+            exe,
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--mount",
+            _bind_mount(stage, "/data/input", readonly=True),
+            "--mount",
+            _bind_mount(outdir, "/data/output"),
+        ]
+        if hasattr(os, "getuid"):  # not on Windows; files then belong to the caller
+            argv += ["--user", f"{os.getuid()}:{os.getgid()}"]
+        argv += [
+            docker_image,
+            "-e",
+            "/data/output",
+            "--report",
+            f"/data/output/{_META}/unblob-report.json",
+            "--log",
+            "/tmp/unblob.log",
+            f"/data/input/{image.name}",
+        ]
+        proc = _run(argv, timeout)
     data = _load_report(meta / "unblob-report.json")
     if proc.returncode not in (0, 1) or data is None:
         raise HwnError(f"unblob (docker) failed ({proc.returncode}): {proc.stderr.strip()[-300:]}")

@@ -63,6 +63,6 @@ Some actions are not guarded because they are ordinary commands: anything you se
 
 Images from devices can be malformed on purpose. hwntools' built-in extractor never writes
 outside its output directory and bounds every decompression, and the Docker backend runs unblob
-without network access with the input mounted read-only. See
+without network access and sees only the image (read-only) and the output directory. See
 [Safe by default](guides/firmware.md#safe-by-default). External extractors you install
 (`binwalk`, native `unblob`) run with your user's permissions.
