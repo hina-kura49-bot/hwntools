@@ -80,6 +80,7 @@ fwsift firmware.bin
 | `--min-severity <SEVERITY>` | Hide lower findings (default `low` for human output, `info` otherwise) |
 | `--all` | Show every occurrence in the human report (default: first 10 per rule) |
 | `--max-file-size <MIB>` | Skip content checks for larger files (default 64) |
+| `--absolute-paths` | Report the absolute path of the scan root (JSON `rootfs`, SARIF `originalUriBaseIds`); by default the path is reported as given |
 | `--list-rules` | Print the rule table |
 | `--no-color` | Disable ANSI colours (`NO_COLOR` is honoured too) |
 
@@ -117,7 +118,7 @@ CRITICAL CRED-001  Account without password (1)
       > root::...
 
 CRITICAL CRED-004  Known default password (1)
-  /etc/shadow:2  password for 'admin' is a known default (recovered: 'ad***[5 chars]')
+  /etc/shadow:2  password for 'admin' is a known default (recovered: '***[5 chars]')
       > admin:$1$a***[34 chars]
 
 HIGH     KEY-002  SSH host key baked into image (1)
@@ -148,7 +149,7 @@ MEDIUM   CRED-003  Weak password hash algorithm (1)
 
 MEDIUM   CRED-006  Hardcoded password in script or config (1)
   /etc/app/cloud.json:1  literal value assigned to 'mqtt_password'
-      > mqtt_password=Ca***[11 chars]
+      > mqtt_password=C***[11 chars]
 
 MEDIUM   PERM-002  Setuid/setgid binary (1)
   /bin/busybox  setuid bit set
@@ -293,6 +294,31 @@ contents, no paths) are sent to `https://api.osv.dev/v1/querybatch` using OSV's
 Coverage for C projects depends on how OSV maps upstream tags to versions, so
 an empty answer does **not** mean a component is free of vulnerabilities.
 Vendor backports are invisible to any version-based lookup.
+
+## Untrusted input
+
+The scanned tree is treated as hostile, so that a firmware image cannot attack the
+analyst's machine, the CI log or the tools that read the report:
+
+- Symlinks are never followed, only regular files are read, and a file that changed
+  between the directory walk and the read (other size, other inode, not a regular file
+  any more) is counted as unreadable. The `open` call itself still follows a link swapped
+  in at that instant; do not scan a tree that somebody else can modify concurrently.
+- Default passwords are only tried against hash schemes with a bounded cost: DES crypt,
+  MD5 crypt, SHA-256/512 crypt up to 20000 rounds, bcrypt up to cost 8, BSDi extended DES
+  up to 20000 iterations and NetBSD `$sha1$` up to 30000 rounds; at most 32 hashes and
+  5 s per account file, 1024 hashes and 30 s per run. Skipped accounts are listed under
+  `notes`.
+- At most 100 findings are kept per rule and file (one extra finding says how many were
+  suppressed) and 50000 per scan (`stats.suppressed_findings` and a note say how many
+  were dropped).
+- In the human report, control characters from file names and file contents (ESC,
+  newlines, C1 controls) are printed as `\xNN`. JSON and SARIF keep the original strings,
+  escaped by the serializer; SARIF URIs are percent-encoded per path segment.
+- Evidence never contains a full credential: URL userinfo, `-u user:pass`,
+  `--password ...` and `*pass*/psk/key/token/secret = value` assignments are replaced
+  with `***`, and recovered or matched secrets shorter than 8 characters show only their
+  length.
 
 ## Limitations and honesty notes
 
