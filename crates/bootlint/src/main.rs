@@ -78,7 +78,11 @@ fn parse_num(s: &str) -> Result<usize, String> {
     let r = if let Some(h) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
         usize::from_str_radix(h, 16)
     } else if let Some(k) = s.strip_suffix(['k', 'K']) {
-        k.parse::<usize>().map(|v| v * 1024)
+        match k.parse::<usize>().map(|v| v.checked_mul(1024)) {
+            Ok(Some(v)) => Ok(v),
+            Ok(None) => return Err(format!("invalid number '{s}': too large")),
+            Err(e) => Err(e),
+        }
     } else {
         s.parse::<usize>()
     };
@@ -225,4 +229,18 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_num;
+
+    #[test]
+    fn numbers_accept_hex_and_k_suffix_without_overflowing() {
+        assert_eq!(parse_num("0x2000"), Ok(0x2000));
+        assert_eq!(parse_num("8k"), Ok(8192));
+        assert_eq!(parse_num(" 16 "), Ok(16));
+        assert!(parse_num("18014398509481984k").is_err());
+        assert!(parse_num("k").is_err());
+    }
 }
