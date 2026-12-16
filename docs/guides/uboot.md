@@ -140,8 +140,12 @@ data = ub.dump(0x82000000, 0x1000000, out="spi.bin", chunk=0x1000)
 
 - **Streaming to disk.** With `out=`, each chunk is appended to the file as soon as it arrives.
 - **Resume.** If the file already holds part of the dump, `dump()` continues where it stopped
-  (`resume=True`, the default). Stop the script with Ctrl-C and run it again; it refuses to
-  resume into a file larger than the requested size. `resume=False` starts over.
+  (`resume=True`, the default). Stop the script with Ctrl-C and run it again. While a dump
+  runs, `<out>.hwn-dump.json` next to the file records its address and size, and it is
+  removed when the dump completes. `dump()` only resumes a file whose record shows the same
+  address; it refuses a file from another address, a file without a record (a finished dump
+  or one from elsewhere) and a file larger than the requested size, so two dumps are never
+  mixed. `resume=False` (`--no-resume`) starts over.
 - **Retries.** A chunk that fails to parse or times out (noise on the line, a dropped
   character) is retried up to `retries` times (default 3) after resynchronising the prompt.
 - **Replugs.** Open the port with [`reconnect=True`](serial.md#survive-a-replug-reconnecttrue)

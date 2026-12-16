@@ -12,10 +12,10 @@ def connect(**kwargs):
     return ub
 
 
-# First attempt: the jumper wire falls off after three md.b commands.
+# First attempt (a new file): the jumper wire falls off after three md.b commands.
 ub = connect(unplug_after_md=3)
 try:
-    ub.dump(RAM_ADDR, FLASH_SIZE, out="flash2.bin")
+    ub.dump(RAM_ADDR, FLASH_SIZE, out="flash2.bin", resume=False)
 except EOFError as exc:
     print("connection lost:", exc)
 
