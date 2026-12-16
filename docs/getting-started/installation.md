@@ -14,6 +14,12 @@ dependencies. `pip install hwntools` also installs the [Reflex Rust
 tools](#the-reflex-rust-tools) as prebuilt binaries where they exist, and puts the
 [`hwn` command](../guides/cli.md) on your `PATH`.
 
+!!! note "hwntools 0.3.0"
+    The Rust tools come with `pip install hwntools` from 0.4.0 on. hwntools 0.3.0 has no
+    `tools` extra (`pip install "hwntools[tools]"` warns and installs nothing more); install
+    the tools next to it with `pip install fwsift bootlint baudhound hwntools-mcpwarden`.
+    `hwn --version` shows which version you have.
+
 ## Extras
 
 | Extra | Pulls in | Needed for |
