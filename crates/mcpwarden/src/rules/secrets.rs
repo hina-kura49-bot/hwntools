@@ -4,37 +4,11 @@ use super::util::{is_placeholder, parse_url};
 use super::{Finding, server_loc};
 use crate::config::Server;
 use crate::finding::{Severity, redact};
+use crate::scrub::KNOWN_TOKENS;
 use regex::Regex;
 use std::sync::LazyLock;
 
 const ID: &str = "MCP001";
-
-/// Token formats that are recognisable regardless of where they appear.
-static KNOWN_TOKENS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
-    [
-        ("AWS access key ID", r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
-        ("GitHub token", r"\bgh[pousr]_[A-Za-z0-9]{36,}\b"),
-        (
-            "GitHub fine-grained token",
-            r"\bgithub_pat_[A-Za-z0-9_]{22,}\b",
-        ),
-        ("GitLab token", r"\bglpat-[A-Za-z0-9_\-]{20,}\b"),
-        ("Slack token", r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b"),
-        ("Stripe live key", r"\b[sr]k_live_[A-Za-z0-9]{20,}\b"),
-        ("Google API key", r"\bAIza[0-9A-Za-z_\-]{35}\b"),
-        ("npm token", r"\bnpm_[A-Za-z0-9]{36}\b"),
-        ("Hugging Face token", r"\bhf_[A-Za-z0-9]{30,}\b"),
-        ("LLM provider API key", r"\bsk-[A-Za-z0-9_\-]{20,}"),
-        ("private key", r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-        (
-            "JSON Web Token",
-            r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
-        ),
-    ]
-    .into_iter()
-    .map(|(label, re)| (label, Regex::new(re).expect("valid secret regex")))
-    .collect()
-});
 
 /// Names that suggest the value is a credential.
 static SECRET_NAME: LazyLock<Regex> = LazyLock::new(|| {
