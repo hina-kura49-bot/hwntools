@@ -70,12 +70,15 @@ pub fn read_raw_with<R: Read>(
 
 /// Feeds one sample word into per-channel builders.
 pub(crate) fn push_word(builders: &mut [EdgeBuilder], word: &[u8], idx: u64) {
-    let mut v: u64 = 0;
-    for (k, &b) in word.iter().enumerate() {
-        v |= u64::from(b) << (8 * k);
+    // This runs once per sample. `word` is at most 8 bytes and `builders` at most 64; the
+    // mask states the latter so that the shift needs no overflow check in release builds.
+    let mut le = [0u8; 8];
+    for (dst, &src) in le.iter_mut().zip(word) {
+        *dst = src;
     }
+    let v = u64::from_le_bytes(le);
     for (bit, b) in builders.iter_mut().enumerate() {
-        b.push(idx, v >> bit & 1 == 1);
+        b.push(idx, (v >> (bit & 63)) & 1 == 1);
     }
 }
 
