@@ -16,9 +16,28 @@ use anyhow::{Context, Result, bail};
 
 use crate::capture::{Capture, EdgeBuilder};
 use crate::freq::parse_freq;
+use crate::input::raw::check_edges;
+use crate::limits::Limits;
 
 /// Tick rate used for timestamped CSVs when no sample rate is known.
 pub const DEFAULT_TIMESTAMP_RATE: f64 = 1e9;
+
+/// Largest tick a timestamp can map to. Times beyond it (or not a number) are clamped, so
+/// that tick arithmetic further down cannot overflow.
+pub const MAX_TICK: u64 = 1 << 62;
+
+/// How many data rows are read between two checks of the edge limit.
+const EDGE_CHECK_ROWS: u64 = 4096;
+
+fn check_channels(n: usize, limits: &Limits) -> Result<()> {
+    if n > limits.max_channels {
+        bail!(
+            "too many channels ({n}; the limit is {})",
+            limits.max_channels
+        );
+    }
+    Ok(())
+}
 
 fn parse_level(field: &str) -> Option<bool> {
     let v: f64 = field.trim().parse().ok()?;
@@ -27,6 +46,15 @@ fn parse_level(field: &str) -> Option<bool> {
 
 /// Reads a CSV capture.
 pub fn read_csv<R: BufRead>(r: R, samplerate: Option<f64>) -> Result<Capture> {
+    read_csv_with(r, samplerate, &Limits::default())
+}
+
+/// [`read_csv`] with explicit [`Limits`].
+pub fn read_csv_with<R: BufRead>(
+    r: R,
+    samplerate: Option<f64>,
+    limits: &Limits,
+) -> Result<Capture> {
     let mut comment_rate: Option<f64> = None;
     let mut comment_names: Vec<String> = Vec::new();
     let mut names: Vec<String> = Vec::new();
@@ -65,6 +93,7 @@ pub fn read_csv<R: BufRead>(r: R, samplerate: Option<f64>) -> Result<Capture> {
                 // Header row.
                 has_time = fields[0].to_ascii_lowercase().starts_with("time");
                 let skip = usize::from(has_time);
+                check_channels(fields.len() - skip, limits)?;
                 names = fields[skip..].iter().map(|s| s.to_string()).collect();
                 builders = vec![EdgeBuilder::default(); names.len()];
                 rate = samplerate.or(comment_rate).unwrap_or(if has_time {
@@ -78,6 +107,7 @@ pub fn read_csv<R: BufRead>(r: R, samplerate: Option<f64>) -> Result<Capture> {
                 continue;
             }
             // No header: channel names from the comment, or D0..Dn.
+            check_channels(fields.len(), limits)?;
             names = (0..fields.len())
                 .map(|i| {
                     comment_names
@@ -101,31 +131,38 @@ pub fn read_csv<R: BufRead>(r: R, samplerate: Option<f64>) -> Result<Capture> {
                 .parse()
                 .with_context(|| format!("line {}: bad time `{}`", lineno + 1, fields[0]))?;
             let t0 = *t_first.get_or_insert(t);
-            let tick = ((t - t0) * rate).round().max(0.0) as u64;
+            // `max`/`min` also turn NaN (from `nan` or `inf - inf`) into a valid tick.
+            let tick = ((t - t0) * rate).round().max(0.0).min(MAX_TICK as f64) as u64;
             // Out-of-order or rounding back-steps are clamped.
             tick.max(last_tick)
         } else {
             idx
         };
-        for (i, b) in builders.iter_mut().enumerate() {
-            let Some(field) = fields.get(skip + i) else {
-                continue;
-            };
+        // Short rows leave the remaining channels unchanged.
+        for (b, field) in builders.iter_mut().zip(fields.iter().skip(skip)) {
             let level = parse_level(field)
                 .with_context(|| format!("line {}: bad value `{field}`", lineno + 1))?;
             b.push(tick, level);
         }
         last_tick = tick;
         idx += 1;
+        if idx.is_multiple_of(EDGE_CHECK_ROWS) {
+            check_edges(&builders, limits)?;
+        }
     }
+    check_edges(&builders, limits)?;
     if idx == 0 {
         bail!("no data rows");
     }
-    let num_samples = if has_time { last_tick + 1 } else { idx };
+    let num_samples = if has_time {
+        last_tick.saturating_add(1)
+    } else {
+        idx
+    };
     let channels = builders
         .into_iter()
         .zip(names)
-        .map(|(b, n)| b.finish(n))
+        .map(|(b, n)| b.finish(limits.clip_name(&n)))
         .collect();
     Ok(Capture {
         samplerate: rate,
@@ -178,6 +215,48 @@ mod tests {
         let csv = "Time[s], Channel 0\n0.0, 1\n0.001, 0\n";
         let cap = read_csv(csv.as_bytes(), Some(1e6)).unwrap();
         assert_eq!(cap.channels[0].edges, vec![1000]);
+    }
+
+    #[test]
+    fn stops_at_the_edge_limit() {
+        let csv = format!("; Samplerate: 1 MHz\n{}", "1,0\n0,1\n".repeat(10_000));
+        let limits = Limits {
+            max_edges: 1000,
+            ..Limits::default()
+        };
+        let err = read_csv_with(csv.as_bytes(), None, &limits).unwrap_err();
+        assert!(err.to_string().contains("more than 1000 edges"), "{err}");
+        assert!(read_csv(csv.as_bytes(), None).is_ok());
+    }
+
+    #[test]
+    fn limits_channels_and_name_length() {
+        let header = vec!["x"; Limits::DEFAULT_MAX_CHANNELS + 1].join(",");
+        let csv = format!("{header}\n1\n0\n");
+        let err = read_csv(csv.as_bytes(), Some(1e6)).unwrap_err();
+        assert!(err.to_string().contains("too many channels"), "{err}");
+
+        let header = vec!["x"; Limits::DEFAULT_MAX_CHANNELS].join(",");
+        let csv = format!("Time [s],{header}\n0,1\n1,0\n");
+        assert_eq!(
+            read_csv(csv.as_bytes(), None).unwrap().channels.len(),
+            Limits::DEFAULT_MAX_CHANNELS
+        );
+
+        let csv = format!("{},RX\n1,1\n0,1\n", "N".repeat(1000));
+        let cap = read_csv(csv.as_bytes(), Some(1e6)).unwrap();
+        assert_eq!(cap.channels[0].name.chars().count(), 64);
+        assert!(cap.channels[0].name.ends_with('…'));
+        assert_eq!(cap.channels[1].name, "RX");
+    }
+
+    #[test]
+    fn short_rows_keep_the_other_channels() {
+        let csv = "; Samplerate: 1 MHz\nA,B,C\n1,1,1\n0\n0,0\n1,1,0\n";
+        let cap = read_csv(csv.as_bytes(), None).unwrap();
+        assert_eq!(cap.channels[0].edges, vec![1, 3]);
+        assert_eq!(cap.channels[1].edges, vec![2, 3]);
+        assert_eq!(cap.channels[2].edges, vec![3]);
     }
 
     #[test]

@@ -1,11 +1,42 @@
 //! Human-readable and JSON rendering of analysis results.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use serde::Serialize;
 
 use crate::analyze::{Candidate, ChannelReport, Role};
 use crate::freq::format_freq;
+use crate::highlight::MAX_FINDINGS;
+
+/// Widest NAME column of the channel table. Names are clipped when a capture is loaded;
+/// this also covers reports built by other means and keeps the width a valid format width.
+const MAX_NAME_COLUMN: usize = 80;
+
+/// Makes an untrusted string safe to print on a terminal: control characters (ESC, BEL,
+/// CR, C1 controls, newlines, ...) become `\xNN` and bidirectional or zero-width
+/// characters `<U+XXXX>`. Ordinary text is returned unchanged.
+///
+/// Channel names come from the capture file and paths from the command line; the text
+/// report passes both through this. (Decoded UART text is already cleaned by
+/// `analyze::render_text`, and JSON output is escaped by the encoder.)
+pub fn printable(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        let invisible = matches!(
+            c as u32,
+            0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2069 | 0x061C | 0xFEFF
+        );
+        if invisible {
+            let _ = write!(out, "<U+{:04X}>", c as u32);
+        } else if c.is_control() {
+            let _ = write!(out, "\\x{:02x}", c as u32);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
 
 /// Results for one input file.
 #[derive(Debug, Clone, Serialize)]
@@ -77,7 +108,7 @@ fn summary(r: &ChannelReport) -> String {
                 u.errors
             );
             if let Some(n) = &r.note {
-                let _ = write!(s, " ({n})");
+                let _ = write!(s, " ({})", printable(n));
             }
             s
         }
@@ -85,14 +116,14 @@ fn summary(r: &ChannelReport) -> String {
             "~{}, duty {:.0}%: {}",
             format_freq(c.frequency_hz),
             c.duty * 100.0,
-            r.note.as_deref().unwrap_or("")
+            printable(r.note.as_deref().unwrap_or(""))
         ),
         _ => {
-            let n = r.note.as_deref().unwrap_or("");
+            let n = printable(r.note.as_deref().unwrap_or(""));
             if r.edges > 0 {
                 format!("{} edges: {n}", r.edges)
             } else {
-                n.to_string()
+                n
             }
         }
     }
@@ -107,26 +138,26 @@ pub fn render_human(files: &[FileReport], opts: &HumanOptions) -> String {
             out,
             "{} {} ({}): {} channel(s), {}, {:.3} s",
             p.bold("=="),
-            p.bold(&f.path),
+            p.bold(&printable(&f.path)),
             f.format,
             f.channels.len(),
             format_freq(f.samplerate),
             f.duration_s
         );
         out.push('\n');
-        let name_w = f
-            .channels
+        let names: Vec<String> = f.channels.iter().map(|c| printable(&c.name)).collect();
+        let name_w = names
             .iter()
-            .map(|c| c.name.len())
+            .map(|n| n.chars().count())
             .max()
             .unwrap_or(4)
-            .max(4);
+            .clamp(4, MAX_NAME_COLUMN);
         let _ = writeln!(
             out,
             "  {:<3} {:<name_w$}  {:<9}  SUMMARY",
             "CH", "NAME", "ROLE"
         );
-        for r in &f.channels {
+        for (r, name) in f.channels.iter().zip(&names) {
             let role = format!("{:<9}", r.role.label());
             let role = if r.role.is_uart() {
                 p.green(&role)
@@ -137,7 +168,7 @@ pub fn render_human(files: &[FileReport], opts: &HumanOptions) -> String {
                 out,
                 "  {:<3} {:<name_w$}  {}  {}",
                 r.index,
-                r.name,
+                name,
                 role,
                 summary(r)
             );
@@ -150,7 +181,7 @@ pub fn render_human(files: &[FileReport], opts: &HumanOptions) -> String {
                 out,
                 "{} {} ({}): {} baud {}, {} polarity",
                 p.bold("--"),
-                p.bold(&r.name),
+                p.bold(&printable(&r.name)),
                 r.role.label(),
                 baud_label(&u.best),
                 u.best.framing,
@@ -195,13 +226,20 @@ pub fn render_human(files: &[FileReport], opts: &HumanOptions) -> String {
                     );
                     let _ = writeln!(out, "       {}", p.dim(&format!("-> {}", fi.hint)));
                 }
+                if r.findings.len() >= MAX_FINDINGS {
+                    let _ = writeln!(
+                        out,
+                        "     {}",
+                        p.dim(&format!("... only the first {MAX_FINDINGS} are listed"))
+                    );
+                }
             }
             if opts.show_text
                 && let Some(text) = &r.text
             {
                 let _ = writeln!(out, "   decoded text:");
                 let (shown, cut) = truncate(text, opts.max_text);
-                let hl: Vec<usize> = r.findings.iter().map(|f| f.line).collect();
+                let hl: HashSet<usize> = r.findings.iter().map(|f| f.line).collect();
                 for (n, line) in shown.lines().enumerate() {
                     let line = if hl.contains(&(n + 1)) {
                         p.yellow(line)
@@ -263,7 +301,7 @@ pub fn wiring_hints(channels: &[ChannelReport]) -> Vec<String> {
     };
     hints.push(format!(
         "connect your USB-UART adapter RX to {} and GND to the target GND; terminal at {} {}{}, e.g. `picocom -b {:.0} /dev/ttyUSB0`",
-        tx.name,
+        printable(&tx.name),
         baud_label(&u.best),
         u.best.framing,
         inv,
@@ -283,7 +321,7 @@ pub fn wiring_hints(channels: &[ChannelReport]) -> Vec<String> {
     if let Some(rx) = rx {
         hints.push(format!(
             "target RX is probably {}: connect your adapter TX there to send keystrokes",
-            rx.name
+            printable(&rx.name)
         ));
     }
     if tx.findings.iter().any(|f| f.tag == "uboot-autoboot") {

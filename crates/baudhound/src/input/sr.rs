@@ -12,7 +12,8 @@ use zip::ZipArchive;
 
 use crate::capture::{Capture, Channel, EdgeBuilder};
 use crate::freq::parse_freq;
-use crate::input::raw::push_word;
+use crate::input::raw::{check_edges, push_word};
+use crate::limits::Limits;
 
 /// Parsed `[device 1]` section of the metadata.
 #[derive(Debug, Default)]
@@ -75,11 +76,31 @@ fn parse_metadata(text: &str) -> Result<Metadata> {
 
 /// Reads a `.sr` session. `samplerate` overrides the stored rate.
 pub fn read_sr<R: Read + Seek>(reader: R, samplerate: Option<f64>) -> Result<Capture> {
+    read_sr_with(reader, samplerate, &Limits::default())
+}
+
+/// [`read_sr`] with explicit [`Limits`].
+///
+/// The archive is compressed, so sizes in the file say nothing about what comes out: the
+/// metadata and the logic data are read through byte counters and never held in memory
+/// as a whole.
+pub fn read_sr_with<R: Read + Seek>(
+    reader: R,
+    samplerate: Option<f64>,
+    limits: &Limits,
+) -> Result<Capture> {
     let mut zip = ZipArchive::new(reader).context("not a zip archive")?;
     let mut text = String::new();
     zip.by_name("metadata")
         .context("missing `metadata` entry")?
+        .take(limits.max_metadata_bytes.saturating_add(1))
         .read_to_string(&mut text)?;
+    if text.len() as u64 > limits.max_metadata_bytes {
+        bail!(
+            "`metadata` entry is larger than {} bytes",
+            limits.max_metadata_bytes
+        );
+    }
     let md = parse_metadata(&text)?;
     let samplerate = samplerate
         .or(md.samplerate)
@@ -119,18 +140,33 @@ pub fn read_sr<R: Read + Seek>(reader: R, samplerate: Option<f64>) -> Result<Cap
     let width = md.unitsize * 8;
     let mut all = vec![EdgeBuilder::default(); width];
     let mut idx: u64 = 0;
+    // A sample may straddle two reads or two chunks; `carry` holds its first bytes.
     let mut carry: Vec<u8> = Vec::new();
-    let mut buf = Vec::new();
+    let mut buf = vec![0u8; md.unitsize * 65536];
+    let mut total: u64 = 0;
     for (_, name) in &chunks {
-        buf.clear();
-        zip.by_name(name)?.read_to_end(&mut buf)?;
-        carry.extend_from_slice(&buf);
-        let whole = carry.len() / md.unitsize * md.unitsize;
-        for word in carry[..whole].chunks_exact(md.unitsize) {
-            push_word(&mut all, word, idx);
-            idx += 1;
+        let mut entry = zip.by_name(name)?;
+        loop {
+            let n = entry.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            total += n as u64;
+            if total > limits.max_sr_bytes {
+                bail!(
+                    "logic data is larger than {} bytes when decompressed",
+                    limits.max_sr_bytes
+                );
+            }
+            carry.extend_from_slice(&buf[..n]);
+            let whole = carry.len() / md.unitsize * md.unitsize;
+            for word in carry[..whole].chunks_exact(md.unitsize) {
+                push_word(&mut all, word, idx);
+                idx += 1;
+            }
+            carry.drain(..whole);
+            check_edges(&all, limits)?;
         }
-        carry.drain(..whole);
     }
     if idx == 0 {
         bail!("logic data is empty");
@@ -139,7 +175,7 @@ pub fn read_sr<R: Read + Seek>(reader: R, samplerate: Option<f64>) -> Result<Cap
     let channels: Vec<Channel> = probes
         .into_iter()
         .filter(|(bit, _)| *bit < width)
-        .filter_map(|(bit, name)| all[bit].take().map(|b| b.finish(name)))
+        .filter_map(|(bit, name)| all[bit].take().map(|b| b.finish(limits.clip_name(&name))))
         .collect();
     Ok(Capture {
         samplerate,
@@ -202,6 +238,83 @@ mod tests {
         let cap = read_sr(Cursor::new(bytes), Some(1e6)).unwrap();
         assert_eq!(cap.samplerate, 1e6);
         assert_eq!(cap.channels[0].edges, vec![1, 2]);
+    }
+
+    fn make_deflated_sr(metadata: &[u8], logic: &[u8]) -> Vec<u8> {
+        let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let o = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        w.start_file("metadata", o).unwrap();
+        w.write_all(metadata).unwrap();
+        w.start_file("logic-1-1", o).unwrap();
+        w.write_all(logic).unwrap();
+        w.finish().unwrap().into_inner()
+    }
+
+    const MD_PLAIN: &str = "[device 1]\ncapturefile=logic-1\nsamplerate=1 MHz\nunitsize=1\n";
+
+    #[test]
+    fn stops_at_the_decompressed_size_limit() {
+        // 8 MiB of constant samples compress to a few kilobytes.
+        let logic = vec![0u8; 8 << 20];
+        let bytes = make_deflated_sr(MD_PLAIN.as_bytes(), &logic);
+        assert!(bytes.len() < 64 * 1024, "{} bytes", bytes.len());
+        let limits = Limits {
+            max_sr_bytes: 1 << 20,
+            ..Limits::default()
+        };
+        let err = read_sr_with(Cursor::new(bytes.clone()), None, &limits).unwrap_err();
+        assert!(
+            err.to_string().contains("larger than 1048576 bytes"),
+            "{err}"
+        );
+        let cap = read_sr(Cursor::new(bytes), None).unwrap();
+        assert_eq!(cap.num_samples, 8 << 20);
+    }
+
+    #[test]
+    fn stops_at_the_edge_limit() {
+        // Alternating samples: every channel toggles every sample, and it compresses well.
+        let logic: Vec<u8> = (0..(1 << 20))
+            .map(|i| if i % 2 == 0 { 0xff } else { 0 })
+            .collect();
+        let bytes = make_deflated_sr(MD_PLAIN.as_bytes(), &logic);
+        assert!(bytes.len() < 64 * 1024, "{} bytes", bytes.len());
+        let limits = Limits {
+            max_edges: 500_000,
+            ..Limits::default()
+        };
+        let err = read_sr_with(Cursor::new(bytes), None, &limits).unwrap_err();
+        assert!(err.to_string().contains("more than 500000 edges"), "{err}");
+    }
+
+    #[test]
+    fn stops_at_the_metadata_size_limit() {
+        let mut md = MD_PLAIN.as_bytes().to_vec();
+        md.extend(std::iter::repeat_n(b'\n', 2 << 20));
+        let bytes = make_deflated_sr(&md, &[1, 0]);
+        let err = read_sr(Cursor::new(bytes), None).unwrap_err();
+        assert!(
+            err.to_string().contains("`metadata` entry is larger"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn samples_split_across_reads_and_chunks_stay_aligned() {
+        // unitsize 2 with odd-sized chunks: words straddle the chunk boundary.
+        let md = "[device 1]\ncapturefile=logic-1\nsamplerate=1 MHz\nunitsize=2\n";
+        let bytes = make_sr(
+            md,
+            &[
+                ("logic-1-1", &[0x01, 0x00, 0x00][..]),
+                ("logic-1-2", &[0x00, 0x01, 0x00, 0x00][..]),
+                ("logic-1-3", &[0x00][..]),
+            ],
+        );
+        let cap = read_sr(Cursor::new(bytes), None).unwrap();
+        assert_eq!(cap.num_samples, 4);
+        assert!(cap.channels[0].initial);
+        assert_eq!(cap.channels[0].edges, vec![1, 2, 3]);
     }
 
     #[test]

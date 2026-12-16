@@ -52,7 +52,8 @@ pub fn estimate_bit_ticks(widths: &[u64]) -> Option<f64> {
         let end = w.partition_point(|&x| (x as f64) <= hi);
         if end - i >= need {
             let cluster = &w[i..end];
-            bit = Some(cluster.iter().sum::<u64>() as f64 / cluster.len() as f64);
+            // Summed as f64: widths from a hostile capture can be close to u64::MAX.
+            bit = Some(cluster.iter().map(|&x| x as f64).sum::<f64>() / cluster.len() as f64);
             break;
         }
     }

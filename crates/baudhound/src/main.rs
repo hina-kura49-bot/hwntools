@@ -14,7 +14,8 @@ use baudhound::analyze::{AnalyzeOptions, analyze_capture};
 use baudhound::export::{OutFormat, write_raw, write_saleae_csv, write_sigrok_csv, write_sr};
 use baudhound::freq::{format_freq, parse_freq};
 use baudhound::input::{Format, LoadOptions, load};
-use baudhound::report::{FileReport, HumanOptions, render_human, render_json};
+use baudhound::limits::Limits;
+use baudhound::report::{FileReport, HumanOptions, printable, render_human, render_json};
 use baudhound::synth::{GenSpec, SAMPLE_BOOT_LOG, UartSignal, generate};
 use baudhound::uart::Framing;
 
@@ -168,6 +169,7 @@ fn run_scan(args: ScanArgs) -> Result<()> {
         },
         samplerate: args.samplerate,
         unitsize: Some(args.unitsize),
+        limits: Limits::default(),
     };
     let opts = AnalyzeOptions {
         baud: args.baud,
@@ -334,7 +336,9 @@ fn main() -> ExitCode {
     match res {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e:#}");
+            // Errors quote file names and file contents; keep escape sequences off the
+            // terminal.
+            eprintln!("error: {}", printable(&format!("{e:#}")));
             ExitCode::from(2)
         }
     }
