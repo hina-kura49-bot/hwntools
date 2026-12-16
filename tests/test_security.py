@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from hwntools import firmware as fw
-from hwntools.firmware._fallback import FallbackExtractor
+from hwntools.firmware._fallback import FallbackExtractor, Limits
 from hwntools.firmware._safe import UnsafePathError, safe_dir
 
 from . import fwimages as img
@@ -146,43 +146,20 @@ def test_sigs_cli_reports_truncation(
     assert "first 10 matches" in captured.err
 
 
-def test_uboot_env_scan_is_capped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from hwntools.firmware import _fallback
-
-    calls = 0
-    real_crc = _fallback.crc32
-
-    def counting(data: bytes, init: int = 0) -> int:
-        nonlocal calls
-        calls += 1
-        return real_crc(data, init)
-
-    monkeypatch.setattr(_fallback, "crc32", counting)
-    fx = FallbackExtractor(tmp_path, _fallback.Limits(max_env_candidates=5))
+def test_uboot_env_scan_is_capped(tmp_path: Path) -> None:
+    # The scan runs in Rust: check the extractor's own counter instead of patching crc32.
+    fx = FallbackExtractor(tmp_path, Limits(max_env_candidates=5))
     fx.extract(b"bootcmd=" * 4000, tmp_path / "out")
-    assert calls <= 5 * 10 * 14
+    assert fx.env_candidates == 5
     assert sum("U-Boot environment scan stopped" in w for w in fx.warnings) == 1
 
 
-def test_failed_decompression_attempts_are_capped(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from hwntools.firmware import _fallback
-
-    attempts = 0
-    real = zlib_decompressobj = _fallback.zlib.decompressobj
-
-    def counting(*args: int) -> object:
-        nonlocal attempts
-        attempts += 1
-        return real(*args)
-
-    assert zlib_decompressobj is real
-    monkeypatch.setattr(_fallback.zlib, "decompressobj", counting)
+def test_failed_decompression_attempts_are_capped(tmp_path: Path) -> None:
+    # The decompression runs in Rust: count failed attempts with the extractor's counter.
     data = (b"\x1f\x8b\x08\x00" + b"\xff" * 4) * 500  # 500 plausible headers, no valid stream
-    fx = FallbackExtractor(tmp_path, _fallback.Limits(max_failed_streams=7))
+    fx = FallbackExtractor(tmp_path, Limits(max_failed_streams=7))
     fx.extract(data, tmp_path / "out")
-    assert attempts == 7
+    assert fx.failed_streams == 7
     assert sum("failed decompression attempts" in w for w in fx.warnings) == 1
 
 
