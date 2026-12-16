@@ -118,11 +118,18 @@ const PATTERNS: &[Pattern] = &[
     },
 ];
 
+/// At most this many lines are flagged per channel. A device (or a crafted capture) can
+/// print a prompt forever; the first hits are what a reader needs.
+pub const MAX_FINDINGS: usize = 200;
+
 /// Scans decoded text line by line. A line can match several tags, but each
-/// tag is reported at most once per line.
+/// tag is reported at most once per line. Stops after [`MAX_FINDINGS`].
 pub fn find_interesting(text: &str) -> Vec<Finding> {
     let mut out = Vec::new();
     for (n, raw) in text.lines().enumerate() {
+        if out.len() >= MAX_FINDINGS {
+            break;
+        }
         let line = raw.trim();
         if line.is_empty() {
             continue;
@@ -135,7 +142,7 @@ pub fn find_interesting(text: &str) -> Vec<Finding> {
                 Matcher::EndsWith(s) => line.ends_with(s),
                 Matcher::StartsWith(s) => line.starts_with(s),
             };
-            if hit && !tags.contains(&p.tag) {
+            if hit && !tags.contains(&p.tag) && out.len() < MAX_FINDINGS {
                 tags.push(p.tag);
                 out.push(Finding {
                     tag: p.tag,

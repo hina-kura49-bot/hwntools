@@ -11,6 +11,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 use crate::capture::Capture;
+use crate::limits::Limits;
 
 /// Input file format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +43,8 @@ pub struct LoadOptions {
     pub samplerate: Option<f64>,
     /// Bytes per sample for raw input (1 = 8 channels).
     pub unitsize: Option<usize>,
+    /// Bounds on what a capture file may make the loaders allocate.
+    pub limits: Limits,
 }
 
 /// Guesses the format from the extension, then from the first bytes.
@@ -78,13 +81,18 @@ pub fn load(path: &Path, opts: &LoadOptions) -> Result<(Capture, Format)> {
         .unwrap_or_else(|| detect_format(path, &head[..n]));
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     let cap = match format {
-        Format::Sr => sr::read_sr(BufReader::new(file), opts.samplerate),
-        Format::Csv => csv::read_csv(BufReader::new(file), opts.samplerate),
+        Format::Sr => sr::read_sr_with(BufReader::new(file), opts.samplerate, &opts.limits),
+        Format::Csv => csv::read_csv_with(BufReader::new(file), opts.samplerate, &opts.limits),
         Format::Raw => {
             let Some(sr) = opts.samplerate else {
                 bail!("raw input needs --samplerate");
             };
-            raw::read_raw(BufReader::new(file), sr, opts.unitsize.unwrap_or(1))
+            raw::read_raw_with(
+                BufReader::new(file),
+                sr,
+                opts.unitsize.unwrap_or(1),
+                &opts.limits,
+            )
         }
     }
     .with_context(|| format!("failed to read {} as {}", path.display(), format.label()))?;

@@ -6,7 +6,7 @@
 //! lists), [`analyze`] classifies every channel and ranks UART candidates,
 //! [`highlight`] flags interesting boot-log lines and [`report`] renders the
 //! result. [`synth`] and [`export`] generate synthetic captures for tests and
-//! demos.
+//! demos. [`limits`] bounds what a capture file may make the loaders allocate.
 
 #![forbid(unsafe_code)]
 
@@ -17,6 +17,7 @@ pub mod export;
 pub mod freq;
 pub mod highlight;
 pub mod input;
+pub mod limits;
 pub mod report;
 pub mod synth;
 pub mod uart;

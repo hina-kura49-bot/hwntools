@@ -116,6 +116,11 @@ impl EdgeBuilder {
         }
     }
 
+    /// Number of edges recorded so far.
+    pub fn edge_count(&self) -> usize {
+        self.edges.len()
+    }
+
     /// Finishes the channel.
     pub fn finish(self, name: impl Into<String>) -> Channel {
         let initial = self.initial.unwrap_or(false);
