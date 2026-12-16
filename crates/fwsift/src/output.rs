@@ -3,6 +3,7 @@
 use crate::finding::{Finding, Severity};
 use crate::rules::{rule, RULES};
 use crate::scanner::ScanResult;
+use crate::util::{escape_control as esc, uri_encode_segment};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -35,13 +36,20 @@ pub fn to_json(res: &ScanResult) -> Value {
         "signatures": res.signatures,
         "hardening": res.hardening,
         "stats": res.stats,
+        "notes": res.notes,
     })
 }
 
 // ---------------------------------------------------------------- SARIF
 
+/// Relative URI reference for a firmware path: every segment percent-encoded, so that a
+/// crafted file name cannot smuggle `%2e%2e`, `#fragment` or `?query` into the URI.
 fn sarif_uri(path: &str) -> String {
-    path.trim_start_matches('/').replace(' ', "%20")
+    path.split('/')
+        .filter(|s| !s.is_empty())
+        .map(uri_encode_segment)
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 pub fn to_sarif(res: &ScanResult) -> Value {
@@ -100,7 +108,20 @@ pub fn to_sarif(res: &ScanResult) -> Value {
         }},
         "results": results,
     });
-    if let Some(root) = &res.rootfs {
+    if !res.notes.is_empty() {
+        let notifications: Vec<Value> = res
+            .notes
+            .iter()
+            .map(|n| json!({ "level": "note", "message": { "text": n } }))
+            .collect();
+        run["invocations"] = json!([{
+            "executionSuccessful": true,
+            "toolExecutionNotifications": notifications,
+        }]);
+    }
+    // The absolute location of the scan root is the analyst's own path; it is only
+    // published on request (`--absolute-paths`).
+    if let Some(root) = res.rootfs.as_ref().filter(|_| res.absolute_paths) {
         let mut uri = root.to_string_lossy().replace('\\', "/");
         if !uri.ends_with('/') {
             uri.push('/');
@@ -108,6 +129,11 @@ pub fn to_sarif(res: &ScanResult) -> Value {
         if !uri.starts_with('/') {
             uri.insert(0, '/');
         }
+        let uri = uri
+            .split('/')
+            .map(uri_encode_segment)
+            .collect::<Vec<_>>()
+            .join("/");
         run["originalUriBaseIds"] = json!({ "ROOTFS": { "uri": format!("file://{uri}") } });
     }
     json!({
@@ -272,7 +298,7 @@ pub fn to_human(res: &ScanResult, opts: &HumanOptions) -> String {
         let _ = writeln!(
             o,
             "rootfs: {} ({} files, {} dirs, {} symlinks, {:.1} MiB)",
-            r.display(),
+            esc(&r.display().to_string()),
             res.stats.files,
             res.stats.directories,
             res.stats.symlinks,
@@ -287,13 +313,19 @@ pub fn to_human(res: &ScanResult, opts: &HumanOptions) -> String {
         }
     }
     if let Some(i) = &res.image {
-        let _ = writeln!(o, "image:  {}", i.display());
+        let _ = writeln!(o, "image:  {}", esc(&i.display().to_string()));
     }
 
     if !res.signatures.is_empty() {
         let _ = writeln!(o, "\n{}", st.bold("Image signatures"));
         for s in &res.signatures {
-            let _ = writeln!(o, "  0x{:08x}  {:<9} {}", s.offset, s.kind, s.description);
+            let _ = writeln!(
+                o,
+                "  0x{:08x}  {:<9} {}",
+                s.offset,
+                s.kind,
+                esc(&s.description)
+            );
         }
     }
 
@@ -337,12 +369,12 @@ pub fn to_human(res: &ScanResult, opts: &HumanOptions) -> String {
         };
         for f in items.iter().take(limit) {
             let loc = match f.line {
-                Some(l) => format!("{}:{l}", f.path),
-                None => f.path.clone(),
+                Some(l) => format!("{}:{l}", esc(&f.path)),
+                None => esc(&f.path).into_owned(),
             };
-            let _ = writeln!(o, "  {loc}  {}", f.message);
+            let _ = writeln!(o, "  {loc}  {}", esc(&f.message));
             if let Some(ev) = &f.evidence {
-                let _ = writeln!(o, "      > {ev}");
+                let _ = writeln!(o, "      > {}", esc(ev));
             }
         }
         if items.len() > limit {
@@ -389,7 +421,20 @@ pub fn to_human(res: &ScanResult, opts: &HumanOptions) -> String {
             } else {
                 format!("  [{}]", notes.join(", "))
             };
-            let _ = writeln!(o, "  {:<10} {:<12} {first}{more}{note}", c.name, c.version);
+            let _ = writeln!(
+                o,
+                "  {:<10} {:<12} {}{more}{note}",
+                esc(&c.name),
+                esc(&c.version),
+                esc(first)
+            );
+        }
+    }
+
+    if !res.notes.is_empty() {
+        let _ = writeln!(o, "\n{}", st.bold("Notes"));
+        for n in &res.notes {
+            let _ = writeln!(o, "  {}", esc(n));
         }
     }
 
@@ -476,9 +521,22 @@ mod tests {
             1
         );
         assert!(run["results"][1]["locations"][0]["physicalLocation"]["region"].is_null());
+        // The analyst's absolute path is only published on request.
+        assert!(run.get("originalUriBaseIds").is_none());
+        assert!(run.get("invocations").is_none());
+        let mut abs = sample();
+        abs.absolute_paths = true;
+        abs.rootfs = Some("/tmp/fw dir/squashfs-root".into());
+        abs.notes.push("a note".into());
+        let s = to_sarif(&abs);
+        let run = &s["runs"][0];
         assert_eq!(
             run["originalUriBaseIds"]["ROOTFS"]["uri"],
-            "file:///tmp/fw/squashfs-root/"
+            "file:///tmp/fw%20dir/squashfs-root/"
+        );
+        assert_eq!(
+            run["invocations"][0]["toolExecutionNotifications"][0]["message"]["text"],
+            "a note"
         );
     }
 
@@ -522,5 +580,42 @@ mod tests {
         assert!(out.contains("1 finding(s) below 'low' hidden"));
         assert!(out.contains("busybox    1.24.1"));
         assert!(out.contains("older than baseline"));
+    }
+
+    #[test]
+    fn sarif_uri_encodes_every_segment() {
+        assert_eq!(sarif_uri("/etc/shadow"), "etc/shadow");
+        assert_eq!(
+            sarif_uri("/etc/..%2f..%2fx y#z?q\n"),
+            "etc/..%252f..%252fx%20y%23z%3Fq%0A"
+        );
+    }
+
+    #[test]
+    fn human_report_escapes_untrusted_strings_and_lists_notes() {
+        let mut r = sample();
+        r.findings.push(
+            Finding::new(
+                "CRED-005",
+                "/etc/pass\x1b[2Jwd\nx",
+                "account 'a\x07b' has UID 0",
+            )
+            .evidence("a\u{9b}b:x:0:..."),
+        );
+        r.notes.push("note with \x1b[31m colour".into());
+        let out = to_human(
+            &r,
+            &HumanOptions {
+                color: false,
+                per_rule_limit: 0,
+                min_severity: Severity::Info,
+            },
+        );
+        assert!(!out.contains(['\x1b', '\x07', '\u{9b}']), "{out:?}");
+        assert!(out.contains("/etc/pass\\x1b[2Jwd\\x0ax  account 'a\\x07b' has UID 0"));
+        assert!(out.contains("> a\\x9bb:x:0:..."));
+        assert!(out.contains("Notes\n  note with \\x1b[31m colour"));
+        // JSON keeps the original strings; the serializer escapes them.
+        assert_eq!(to_json(&r)["findings"][2]["path"], "/etc/pass\x1b[2Jwd\nx");
     }
 }
