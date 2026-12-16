@@ -241,7 +241,10 @@ pub fn analyze(root: &Node) -> Analysis {
     // --- U-Boot /config node
     if let Some(cfg) = root.child_named("config") {
         if let Some(cmd) = cfg.str("bootcmd") {
-            a.details.push(format!("/config bootcmd: {cmd}"));
+            a.details.push(format!(
+                "/config bootcmd: {}",
+                crate::finding::redact_secrets(&cmd)
+            ));
         }
         if let Some(d) = cfg.u32("bootdelay-sec") {
             a.details

@@ -236,3 +236,49 @@ fn human_report_escapes_control_characters() {
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(v["files"][0]["details"].to_string().contains("\\u001b[2J"));
 }
+
+#[test]
+fn secrets_are_redacted_in_every_format() {
+    let dir = TempDir::new("secrets");
+    let env = dir.write(
+        "uEnv.txt",
+        b"bootdelay=3\n\
+          bootargs=console=ttyS0,115200 wifi_psk=CmdlinePsk4242 root=/dev/nfs nfsroot=10.0.0.1:/srv ip=dhcp\n\
+          bootcmd=wget http://bob:Hunter2Hunter2@u.example/fw.itb; tftp 0x1000 fw password=TftpPassw0rd; bootm 0x1000\n",
+    );
+    for (i, text) in all_formats(&env).iter().enumerate() {
+        for secret in ["CmdlinePsk4242", "Hunter2Hunter2", "TftpPassw0rd"] {
+            assert!(!text.contains(secret), "{secret} leaked:\n{text}");
+        }
+        assert!(text.contains("u.example/fw.itb"), "{text}");
+        assert!(text.contains("console=ttyS0,115200"), "{text}");
+        assert!(text.contains("password=***"), "{text}");
+        // The full bootargs line is part of the details (human and JSON only).
+        if i < 2 {
+            assert!(text.contains("wifi_psk=***"), "{text}");
+        }
+    }
+
+    let dtb = bootlint::fdt::write(
+        &bootlint::fdt::Node::new("/")
+            .prop_str("compatible", "x,y")
+            .child(bootlint::fdt::Node::new("chosen").prop_str(
+                "bootargs",
+                "console=ttyS0 loglevel=8 api_token=DtbTokenValue99",
+            )),
+    );
+    let p = dir.write("chosen.dtb", &dtb);
+    for text in all_formats(&p) {
+        assert!(!text.contains("DtbTokenValue99"), "{text}");
+    }
+}
+
+fn all_formats(path: &std::path::Path) -> Vec<String> {
+    [vec!["--no-color"], vec!["--json"], vec!["--sarif"]]
+        .iter()
+        .map(|args| {
+            let out = bin().arg(path).args(args).output().unwrap();
+            String::from_utf8(out.stdout).unwrap()
+        })
+        .collect()
+}
