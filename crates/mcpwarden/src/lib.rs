@@ -11,6 +11,7 @@ pub mod finding;
 pub mod jsonc;
 pub mod report;
 pub mod rules;
+pub mod scrub;
 pub mod source;
 
 use config::{ConfigFile, LoadError, Server, ToolsFile};
@@ -76,6 +77,8 @@ pub enum ScanError {
     Load(LoadError),
     Source(PathBuf, std::io::Error),
     NothingToScan,
+    /// Nothing was scanned, and these warnings say what was left out on the way.
+    NothingScanned(Vec<String>),
 }
 
 impl fmt::Display for ScanError {
@@ -86,6 +89,9 @@ impl fmt::Display for ScanError {
             ScanError::NothingToScan => f.write_str(
                 "nothing to scan: no MCP configuration found (pass a config path, --tools or --source)",
             ),
+            ScanError::NothingScanned(warnings) => {
+                write!(f, "nothing to scan: {}", warnings.join("; "))
+            }
         }
     }
 }
@@ -99,15 +105,23 @@ impl From<LoadError> for ScanError {
 }
 
 /// Expand directories into the configuration files they contain.
+///
+/// Inside a directory only regular files are taken. A candidate that is a symlink, or sits
+/// below a symlinked directory, is skipped with a warning: the directory may come from
+/// someone else (a cloned repository), and a link would make the report quote whatever file
+/// it points at. A path the user names explicitly is used as given.
 fn expand_configs(paths: &[PathBuf], warnings: &mut Vec<String>) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for p in paths {
         if p.is_dir() {
-            let found: Vec<PathBuf> = config::project_candidates(p)
-                .into_iter()
-                .filter(|c| c.is_file())
-                .collect();
-            if found.is_empty() {
+            let (found, symlinks) = config::project_configs(p);
+            for link in &symlinks {
+                warnings.push(format!(
+                    "{}: skipped, it is a symlink (pass the file itself to scan it)",
+                    link.display()
+                ));
+            }
+            if found.is_empty() && symlinks.is_empty() {
                 warnings.push(format!(
                     "{}: no known MCP config files in directory",
                     p.display()
@@ -162,7 +176,11 @@ pub fn load(opts: &ScanOptions) -> Result<ScanReport, ScanError> {
         }
     }
     if configs.is_empty() && tool_files.is_empty() && opts.sources.is_empty() {
-        return Err(ScanError::NothingToScan);
+        return Err(if warnings.is_empty() {
+            ScanError::NothingToScan
+        } else {
+            ScanError::NothingScanned(warnings)
+        });
     }
     Ok(ScanReport {
         configs,
@@ -191,23 +209,33 @@ pub fn scan(opts: &ScanOptions) -> Result<ScanReport, ScanError> {
         .collect();
     findings.extend(rules::check_metadata(&all));
     for src in &opts.sources {
-        let (f, n) = source::scan_path(src).map_err(|e| ScanError::Source(src.clone(), e))?;
-        findings.extend(f);
-        report.source_files += n;
+        let scanned = source::scan_tree(src).map_err(|e| ScanError::Source(src.clone(), e))?;
+        if let Some(skipped) = scanned.skipped_summary() {
+            report
+                .warnings
+                .push(format!("{}: {skipped}", src.display()));
+        }
+        report.source_files += scanned.files;
+        findings.extend(scanned.findings);
     }
 
-    let mut texts: HashMap<&Path, &str> = HashMap::new();
+    // Comments are blanked (offsets are kept) so a quote inside one cannot confuse the index.
+    let mut stripped: HashMap<&Path, String> = HashMap::new();
     for c in &report.configs {
-        texts.insert(&c.path, &c.text);
+        stripped.insert(&c.path, jsonc::strip(&c.text));
     }
     for t in &report.tool_files {
-        texts.insert(&t.path, &t.text);
+        stripped.insert(&t.path, jsonc::strip(&t.text));
     }
+    let mut texts: HashMap<&Path, LineIndex<'_>> = stripped
+        .iter()
+        .map(|(path, text)| (*path, LineIndex::new(text)))
+        .collect();
     for f in &mut findings {
         if f.location.line.is_none()
-            && let Some(text) = texts.get(f.location.path.as_path())
+            && let Some(index) = texts.get_mut(f.location.path.as_path())
         {
-            f.location.line = Some(resolve_line(text, f));
+            f.location.line = Some(index.resolve(f));
         }
     }
 
@@ -231,32 +259,110 @@ pub fn scan(opts: &ScanOptions) -> Result<ScanReport, ScanError> {
     Ok(report)
 }
 
-/// Best-effort line number of a finding inside a JSON document.
-fn resolve_line(text: &str, f: &Finding) -> usize {
-    let quoted = |s: &str| serde_json::to_string(s).unwrap_or_default();
-    let mut start = 0;
-    for key in [f.location.server.as_deref(), f.location.tool.as_deref()]
-        .into_iter()
-        .flatten()
-    {
-        if let Some(pos) = text[start..].find(&quoted(key)) {
-            start += pos;
-        }
-    }
-    if let Some(needle) = f.needle.as_deref().filter(|n| !n.is_empty()) {
-        let escaped = quoted(needle);
-        let escaped = escaped.trim_matches('"');
-        let pos = text[start..]
-            .find(escaped)
-            .or_else(|| text[start..].find(needle))
-            .map(|p| start + p);
-        if let Some(pos) = pos {
-            return line_at(text, pos);
-        }
-    }
-    line_at(text, start)
+/// Resolves findings to line numbers inside one JSON document.
+///
+/// A hostile document can produce one finding per few bytes, so nothing here may cost a
+/// scan of the document per finding: server and tool keys are looked up in a table of all
+/// string tokens, lines in a table of line starts, and the remaining substring searches
+/// stop once they have covered `SEARCH_BUDGET_FACTOR` times the document (later findings
+/// then point at their server instead of the exact value).
+struct LineIndex<'a> {
+    text: &'a str,
+    /// Byte offset at which each line starts.
+    line_starts: Vec<usize>,
+    /// Every JSON string token (with its quotes) and the ascending offsets where it occurs.
+    strings: HashMap<&'a str, Vec<usize>>,
+    /// Bytes that may still be scanned for needles.
+    budget: usize,
 }
 
-fn line_at(text: &str, offset: usize) -> usize {
-    text[..offset].bytes().filter(|b| *b == b'\n').count() + 1
+/// How many times the document may be scanned in total while looking for needles.
+const SEARCH_BUDGET_FACTOR: usize = 64;
+
+impl<'a> LineIndex<'a> {
+    fn new(text: &'a str) -> Self {
+        let mut line_starts = vec![0];
+        line_starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+        let mut strings: HashMap<&'a str, Vec<usize>> = HashMap::new();
+        let bytes = text.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] != b'"' {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'"' {
+                i += if bytes[i] == b'\\' { 2 } else { 1 };
+            }
+            if i >= bytes.len() {
+                break;
+            }
+            i += 1;
+            // Both ends are ASCII quotes, so the slice is on character boundaries.
+            strings.entry(&text[start..i]).or_default().push(start);
+        }
+        LineIndex {
+            text,
+            line_starts,
+            strings,
+            budget: text
+                .len()
+                .saturating_mul(SEARCH_BUDGET_FACTOR)
+                .saturating_add(1 << 20),
+        }
+    }
+
+    /// 1-based line of a byte offset.
+    fn line_at(&self, offset: usize) -> usize {
+        self.line_starts.partition_point(|&s| s <= offset)
+    }
+
+    /// Offset of the first string token equal to `key` at or after `start`.
+    fn key_at(&self, start: usize, key: &str) -> Option<usize> {
+        let quoted = serde_json::to_string(key).unwrap_or_default();
+        let offsets = self.strings.get(quoted.as_str())?;
+        offsets
+            .get(offsets.partition_point(|&o| o < start))
+            .copied()
+    }
+
+    /// Bounded substring search from `start`; `None` when absent or out of budget.
+    fn find(&mut self, start: usize, needle: &str) -> Option<usize> {
+        if self.budget == 0 {
+            return None;
+        }
+        let found = self.text[start..].find(needle).map(|p| start + p);
+        let scanned = match found {
+            Some(pos) => pos - start + needle.len(),
+            None => self.text.len() - start,
+        };
+        self.budget = self.budget.saturating_sub(scanned);
+        found
+    }
+
+    /// Best-effort line number of a finding.
+    fn resolve(&mut self, f: &Finding) -> usize {
+        let mut start = 0;
+        for key in [f.location.server.as_deref(), f.location.tool.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(pos) = self.key_at(start, key) {
+                start = pos;
+            }
+        }
+        if let Some(needle) = f.needle.as_deref().filter(|n| !n.is_empty()) {
+            let escaped = serde_json::to_string(needle).unwrap_or_default();
+            let escaped = escaped.trim_matches('"');
+            let pos = self
+                .find(start, escaped)
+                .or_else(|| self.find(start, needle));
+            if let Some(pos) = pos {
+                return self.line_at(pos);
+            }
+        }
+        self.line_at(start)
+    }
 }

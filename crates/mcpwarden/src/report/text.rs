@@ -1,7 +1,8 @@
 use super::display_path;
 use crate::ScanReport;
-use crate::finding::Severity;
+use crate::finding::{Severity, excerpt, printable};
 use crate::rules;
+use crate::scrub::scrub;
 use std::fmt::Write;
 
 fn paint(s: &str, code: &str, color: bool) -> String {
@@ -23,23 +24,26 @@ fn sev_color(s: Severity) -> &'static str {
 }
 
 /// Human-readable findings report.
+///
+/// Every string that originates in a scanned file (or its path) goes through
+/// [`printable`], so the report cannot carry terminal escape sequences.
 pub fn render(report: &ScanReport, color: bool) -> String {
     let mut out = String::new();
     for w in &report.warnings {
-        let _ = writeln!(out, "{} {w}", paint("warning:", "33", color));
+        let _ = writeln!(out, "{} {}", paint("warning:", "33", color), printable(w));
     }
     for f in &report.findings {
         let rule = rules::rule(f.rule_id).map(|r| r.name).unwrap_or_default();
-        let mut loc = display_path(&f.location.path);
+        let mut loc = printable(&display_path(&f.location.path));
         if let Some(line) = f.location.line {
             let _ = write!(loc, ":{line}");
         }
         let mut ctx = Vec::new();
         if let Some(s) = &f.location.server {
-            ctx.push(format!("server={}", crate::finding::excerpt(s, 60)));
+            ctx.push(format!("server={}", printable(&excerpt(s, 60))));
         }
         if let Some(t) = &f.location.tool {
-            ctx.push(format!("tool={}", crate::finding::excerpt(t, 60)));
+            ctx.push(format!("tool={}", printable(&excerpt(t, 60))));
         }
         let sev = format!("{:<8}", f.severity.as_str().to_ascii_uppercase());
         let _ = writeln!(
@@ -55,9 +59,14 @@ pub fn render(report: &ScanReport, color: bool) -> String {
                 format!("  [{}]", ctx.join(" "))
             }
         );
-        let _ = writeln!(out, "         {}", f.message);
+        let _ = writeln!(out, "         {}", printable(&f.message));
         if let Some(e) = &f.evidence {
-            let _ = writeln!(out, "         {} {e}", paint("evidence:", "2", color));
+            let _ = writeln!(
+                out,
+                "         {} {}",
+                paint("evidence:", "2", color),
+                printable(e)
+            );
         }
     }
     if !report.findings.is_empty() {
@@ -103,7 +112,8 @@ pub fn render(report: &ScanReport, color: bool) -> String {
     out
 }
 
-/// Table of discovered servers for the `list` command.
+/// Table of discovered servers for the `list` command. Commands and URLs are shown with
+/// credentials removed ([`scrub`]) and without control characters.
 pub fn render_servers(report: &ScanReport) -> String {
     let mut rows: Vec<[String; 4]> = vec![[
         "CONFIG".into(),
@@ -114,20 +124,20 @@ pub fn render_servers(report: &ScanReport) -> String {
     for cfg in &report.configs {
         for s in &cfg.servers {
             let transport = match (&s.url, &s.transport) {
-                (_, Some(t)) => t.clone(),
+                (_, Some(t)) => printable(&excerpt(t, 20)),
                 (Some(_), None) => "http".into(),
                 (None, None) => "stdio".into(),
             };
             let target = s.url.clone().unwrap_or_else(|| s.argv().join(" "));
-            let mut name = s.name.clone();
+            let mut name = printable(&excerpt(&s.name, 60));
             if s.disabled {
                 name.push_str(" (disabled)");
             }
             rows.push([
-                format!("{} ({})", display_path(&cfg.path), cfg.kind),
+                format!("{} ({})", printable(&display_path(&cfg.path)), cfg.kind),
                 name,
                 transport,
-                crate::finding::excerpt(&target, 70),
+                printable(&excerpt(&scrub(&target), 70)),
             ]);
         }
     }

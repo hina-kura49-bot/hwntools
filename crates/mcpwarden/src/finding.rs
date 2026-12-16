@@ -1,5 +1,6 @@
 //! Core data types shared by every rule and reporter.
 
+use crate::scrub::scrub;
 use serde::Serialize;
 use std::fmt;
 use std::path::PathBuf;
@@ -102,6 +103,9 @@ impl Location {
 }
 
 /// A single result produced by a rule.
+///
+/// `message` and `evidence` end up in every report format, so both constructors pass them
+/// through [`scrub`]: a rule cannot leak a credential by quoting the value it complains about.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Finding {
     pub rule_id: &'static str,
@@ -126,7 +130,7 @@ impl Finding {
         Finding {
             rule_id,
             severity,
-            message: message.into(),
+            message: scrub(&message.into()),
             evidence: None,
             location,
             needle: None,
@@ -134,7 +138,7 @@ impl Finding {
     }
 
     pub fn with_evidence(mut self, evidence: impl Into<String>) -> Self {
-        self.evidence = Some(evidence.into());
+        self.evidence = Some(scrub(&evidence.into()));
         self
     }
 
@@ -198,10 +202,40 @@ pub fn excerpt(s: &str, max: usize) -> String {
     }
 }
 
-/// Redact a secret, keeping only a short prefix and its length.
+/// Values shorter than this are hidden completely by [`redact`]: four visible characters
+/// would be a third or more of the secret.
+pub const REDACT_PREFIX_MIN_CHARS: usize = 12;
+
+/// Redact a secret, keeping only its length and, for long values, a short prefix that
+/// shows the token type (`ghp_`, `sk-`, ...).
 pub fn redact(secret: &str) -> String {
-    let prefix: String = secret.chars().take(4).collect();
-    format!("{prefix}… ({} chars, redacted)", secret.chars().count())
+    let n = secret.chars().count();
+    let prefix: String = if n >= REDACT_PREFIX_MIN_CHARS {
+        secret.chars().take(4).collect()
+    } else {
+        String::new()
+    };
+    format!("{prefix}… ({n} chars, redacted)")
+}
+
+/// Make an untrusted string safe to print on a terminal: control characters (ESC, BEL,
+/// CR, C1 controls, newlines, ...) become `\xNN` and invisible or bidirectional
+/// characters `<U+XXXX>`. Everything else is kept, so ordinary text is unchanged.
+///
+/// The text reporter passes every string that comes from a scanned file or its path through
+/// this right before printing. JSON and SARIF do not need it, their encoders escape.
+pub fn printable(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if invisible_kind(c).is_some() {
+            out.push_str(&format!("<U+{:04X}>", c as u32));
+        } else if c.is_control() {
+            out.push_str(&format!("\\x{:02x}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -220,6 +254,35 @@ mod tests {
         let r = redact("ghp_abcdefghijklmnopqrstuvwxyz0123456789");
         assert!(r.starts_with("ghp_…"));
         assert!(!r.contains("abcdef"));
+    }
+
+    #[test]
+    fn redact_hides_short_secrets_entirely() {
+        assert_eq!(redact("pw12"), "… (4 chars, redacted)");
+        assert_eq!(redact("abcdefghijk"), "… (11 chars, redacted)");
+        assert_eq!(redact("abcdefghijkl"), "abcd… (12 chars, redacted)");
+    }
+
+    #[test]
+    fn printable_escapes_controls_and_keeps_text() {
+        assert_eq!(printable("a\u{1b}[31mb\u{7}"), "a\\x1b[31mb\\x07");
+        assert_eq!(printable("l1\nl2\r"), "l1\\x0al2\\x0d");
+        assert_eq!(printable("c1\u{9b}x"), "c1\\x9bx");
+        assert_eq!(printable("a\u{202e}b"), "a<U+202E>b");
+        assert_eq!(printable("日本語 ok — é"), "日本語 ok — é");
+    }
+
+    #[test]
+    fn findings_scrub_message_and_evidence() {
+        let f = Finding::new(
+            "MCP005",
+            Severity::Medium,
+            "runs `https://u:hunter2secret@h.example/x`",
+            Location::file("x.json"),
+        )
+        .with_evidence("http://h.example/?token=abcdef0123456789");
+        assert!(!f.message.contains("hunter2secret"));
+        assert!(!f.evidence.as_deref().unwrap_or_default().contains("abcdef"));
     }
 
     #[test]

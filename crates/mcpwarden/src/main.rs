@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand, ValueEnum};
-use mcpwarden::finding::Severity;
+use mcpwarden::finding::{Severity, printable};
 use mcpwarden::{ScanError, ScanOptions, config, report, rules};
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
@@ -107,7 +107,8 @@ fn main() -> ExitCode {
     match run(cli) {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("mcpwarden: error: {e}");
+            // Errors quote paths and file contents; keep escape sequences off the terminal.
+            eprintln!("mcpwarden: error: {}", printable(&e.to_string()));
             ExitCode::from(2)
         }
     }
@@ -118,7 +119,14 @@ fn discovered_or(paths: Vec<PathBuf>) -> Vec<PathBuf> {
         return paths;
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    config::discover(&cwd)
+    let (found, symlinks) = config::discover_with_skipped(&cwd);
+    for link in symlinks {
+        eprintln!(
+            "mcpwarden: warning: {}: skipped, it is a symlink (pass the file itself to scan it)",
+            printable(&link.display().to_string())
+        );
+    }
+    found
 }
 
 fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
