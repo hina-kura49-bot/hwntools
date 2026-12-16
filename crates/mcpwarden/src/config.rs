@@ -4,7 +4,12 @@ use crate::jsonc;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+
+/// Largest configuration or tool metadata file that is read. Real client configs are a few
+/// kilobytes; `tools/list` dumps of many servers stay far below this.
+pub const MAX_CONFIG_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Which client a configuration file appears to belong to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,6 +136,8 @@ pub enum LoadError {
     Io(PathBuf, std::io::Error),
     Json(PathBuf, serde_json::Error),
     NoServers(PathBuf),
+    /// The file is larger than [`MAX_CONFIG_BYTES`].
+    TooLarge(PathBuf),
 }
 
 impl fmt::Display for LoadError {
@@ -138,6 +145,12 @@ impl fmt::Display for LoadError {
         match self {
             LoadError::Io(p, e) => write!(f, "{}: {e}", p.display()),
             LoadError::Json(p, e) => write!(f, "{}: invalid JSON: {e}", p.display()),
+            LoadError::TooLarge(p) => write!(
+                f,
+                "{}: file is too large (limit {} MiB)",
+                p.display(),
+                MAX_CONFIG_BYTES / (1024 * 1024)
+            ),
             LoadError::NoServers(p) => write!(
                 f,
                 "{}: no MCP server definitions found (expected `mcpServers` or `servers`)",
@@ -151,7 +164,16 @@ impl std::error::Error for LoadError {}
 
 /// Read a JSON or JSONC file.
 pub fn read_json(path: &Path) -> Result<(String, Value), LoadError> {
-    let text = std::fs::read_to_string(path).map_err(|e| LoadError::Io(path.to_path_buf(), e))?;
+    let io = |e| LoadError::Io(path.to_path_buf(), e);
+    let file = std::fs::File::open(path).map_err(io)?;
+    let mut text = String::new();
+    // `take` also bounds files whose size is unknown up front or still growing.
+    file.take(MAX_CONFIG_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(io)?;
+    if text.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(LoadError::TooLarge(path.to_path_buf()));
+    }
     let value = serde_json::from_str(&jsonc::strip(&text))
         .map_err(|e| LoadError::Json(path.to_path_buf(), e))?;
     Ok((text, value))
@@ -246,8 +268,7 @@ fn parse_server(name: &str, def: &Map<String, Value>, origin: &Path) -> Server {
     // Some users write the whole command line into `command`.
     if let Some(cmd) = &command
         && args.is_empty()
-        && cmd.contains(' ')
-        && !Path::new(cmd).exists()
+        && is_command_line(cmd)
     {
         let mut parts = cmd.split_whitespace().map(str::to_string);
         let first = parts.next();
@@ -281,6 +302,68 @@ fn parse_server(name: &str, def: &Map<String, Value>, origin: &Path) -> Server {
         instructions: str_field("instructions").or_else(|| str_field("description")),
         tools,
     }
+}
+
+/// Programs that start MCP servers; a `command` beginning with one of them and containing
+/// spaces is a command line even when it is written with a directory in front.
+const LAUNCHERS: &[&str] = &[
+    "npx",
+    "bunx",
+    "npm",
+    "pnpm",
+    "yarn",
+    "bun",
+    "node",
+    "deno",
+    "tsx",
+    "uvx",
+    "uv",
+    "pipx",
+    "pip",
+    "python",
+    "python3",
+    "py",
+    "docker",
+    "podman",
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "ksh",
+    "fish",
+    "cmd",
+    "powershell",
+    "pwsh",
+    "env",
+    "ruby",
+    "java",
+    "dotnet",
+    "go",
+    "cargo",
+    "php",
+    "perl",
+];
+
+/// Decide whether a `command` with spaces is a whole command line (`npx -y pkg`) or one
+/// path that happens to contain spaces (`C:\Program Files\nodejs\node.exe`).
+///
+/// The decision is made from the string alone. Asking the filesystem would let the scanned
+/// file make mcpwarden touch any path it names (including network paths), and a file named
+/// like the command line would hide the real program from every rule.
+fn is_command_line(cmd: &str) -> bool {
+    let mut tokens = cmd.split_whitespace();
+    let Some(first) = tokens.next() else {
+        return false;
+    };
+    let rest: Vec<&str> = tokens.collect();
+    if rest.is_empty() {
+        return false;
+    }
+    if !first.contains(['/', '\\']) {
+        return true;
+    }
+    // A path in front: split when it names a known launcher, or when options follow.
+    LAUNCHERS.contains(&program_name(first).as_str()) || rest.iter().any(|t| t.starts_with('-'))
 }
 
 /// Parse a list of tools (`[{"name": ..., "description": ..., "inputSchema": ...}]`).
@@ -398,8 +481,14 @@ pub fn home_dir() -> Option<PathBuf> {
 }
 
 /// Well-known configuration locations, relative to the home directory or the
-/// current directory. Only existing files are returned.
+/// current directory. Only existing files are returned; symlinked candidates in the
+/// current directory are left out (see [`project_configs`]).
 pub fn discover(cwd: &Path) -> Vec<PathBuf> {
+    discover_with_skipped(cwd).0
+}
+
+/// Like [`discover`], and also returns the symlinked candidates of `cwd` that were skipped.
+pub fn discover_with_skipped(cwd: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut candidates = Vec::new();
     if let Some(home) = home_dir() {
         for rel in [
@@ -414,32 +503,66 @@ pub fn discover(cwd: &Path) -> Vec<PathBuf> {
             ".gemini/settings.json",
             ".claude.json",
         ] {
-            candidates.push(home.join(rel));
+            let c = home.join(rel);
+            // The user's own home: links are theirs (dotfile managers) and are followed.
+            if c.is_file() {
+                candidates.push(c);
+            }
         }
     }
-    candidates.extend(project_candidates(cwd));
+    let (found, skipped) = project_configs(cwd);
+    candidates.extend(found);
     let mut out: Vec<PathBuf> = Vec::new();
     for c in candidates {
-        if c.is_file() && !out.contains(&c) {
+        if !out.contains(&c) {
             out.push(c);
         }
     }
-    out
+    let skipped = skipped.into_iter().filter(|s| !out.contains(s)).collect();
+    (out, skipped)
 }
+
+/// The configuration files that exist in a project directory, as `(files, symlinks)`.
+///
+/// `files` are regular files reached without following any link below `dir`. `symlinks`
+/// are candidates that are a symlink or lie under a symlinked directory; callers skip
+/// them, because a directory that came from elsewhere could point them at any file of the
+/// machine and have its contents quoted in the report.
+pub fn project_configs(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut files = Vec::new();
+    let mut symlinks = Vec::new();
+    'candidates: for rel in PROJECT_CONFIGS {
+        let mut path = dir.to_path_buf();
+        let mut parts = Path::new(rel).components().peekable();
+        while let Some(part) = parts.next() {
+            path.push(part);
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue 'candidates;
+            };
+            if meta.file_type().is_symlink() {
+                symlinks.push(dir.join(rel));
+                continue 'candidates;
+            }
+            if parts.peek().is_none() && meta.is_file() {
+                files.push(path.clone());
+            }
+        }
+    }
+    (files, symlinks)
+}
+
+const PROJECT_CONFIGS: [&str; 6] = [
+    ".cursor/mcp.json",
+    ".vscode/mcp.json",
+    ".mcp.json",
+    "mcp.json",
+    "claude_desktop_config.json",
+    ".gemini/settings.json",
+];
 
 /// Configuration files that may live inside a project directory.
 pub fn project_candidates(dir: &Path) -> Vec<PathBuf> {
-    [
-        ".cursor/mcp.json",
-        ".vscode/mcp.json",
-        ".mcp.json",
-        "mcp.json",
-        "claude_desktop_config.json",
-        ".gemini/settings.json",
-    ]
-    .iter()
-    .map(|rel| dir.join(rel))
-    .collect()
+    PROJECT_CONFIGS.iter().map(|rel| dir.join(rel)).collect()
 }
 
 #[cfg(test)]
