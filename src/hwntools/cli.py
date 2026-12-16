@@ -252,6 +252,12 @@ def cmd_sigs(args: argparse.Namespace) -> int:
 
     data = _read_input(args.file)
     matches = find_signatures(data, alignment=args.align)
+    if matches.truncated:
+        log.warn(
+            "Showing the first %d matches only (up to %#x); the file has more",
+            len(matches),
+            matches[-1].offset,
+        )
     if args.json:
         print(
             json.dumps(

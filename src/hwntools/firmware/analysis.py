@@ -15,10 +15,12 @@ from dataclasses import dataclass, field
 from .._backend import native
 
 __all__ = [
+    "MAX_MATCHES",
     "SIGNATURES",
     "EntropyBlock",
     "Signature",
     "SignatureMatch",
+    "SignatureMatches",
     "entropy",
     "entropy_map",
     "find_signatures",
@@ -221,24 +223,45 @@ SIGNATURES: tuple[Signature, ...] = (
 )
 
 
+#: Default for ``find_signatures(max_matches=...)``. A blob made of nothing but a short magic
+#: would otherwise cost gigabytes of memory for the list of matches.
+MAX_MATCHES = 250_000
+
+
+class SignatureMatches(list[SignatureMatch]):
+    """The list :func:`find_signatures` returns. :attr:`truncated` is true when the scan hit
+    ``max_matches`` and only the matches at the lowest offsets were kept."""
+
+    truncated: bool = False
+
+
 def find_signatures(
     data: bytes,
     signatures: Iterable[Signature] = SIGNATURES,
     names: Iterable[str] | None = None,
     alignment: int = 1,
-) -> list[SignatureMatch]:
+    max_matches: int | None = None,
+) -> SignatureMatches:
     """Scan *data* for known magic values and return validated matches sorted by offset.
 
     Signatures with a header parser are only reported if the header looks sane, which keeps
     false positives for short magics (lzma, jffs2) down. ``alignment`` limits matches to
     offsets that are multiples of it (e.g. 4 or the flash erase size).
+
+    At most *max_matches* matches are returned (default :data:`MAX_MATCHES`, ``0`` for no
+    limit): the ones at the lowest offsets, with ``.truncated`` set on the result when there
+    were more.
     """
+    limit = MAX_MATCHES if max_matches is None else max_matches
     wanted = set(names) if names is not None else None
-    matches: list[SignatureMatch] = []
+    matches = SignatureMatches()
     for sig in signatures:
         if wanted is not None and sig.name not in wanted:
             continue
+        found = 0
         for m in re.finditer(re.escape(sig.magic), data):
+            if limit > 0 and found > limit:  # one more than the limit: enough to know
+                break
             off = m.start()
             if alignment > 1 and off % alignment:
                 continue
@@ -253,5 +276,9 @@ def find_signatures(
                 end = data.find(b"\n", off, off + 80)
                 desc = data[off : end if end != -1 else off + 40].decode("latin-1").strip()
             matches.append(SignatureMatch(off, sig.name, desc, size, info))
+            found += 1
     matches.sort(key=lambda x: (x.offset, x.name))
+    if limit > 0 and len(matches) > limit:
+        del matches[limit:]
+        matches.truncated = True
     return matches
