@@ -193,15 +193,82 @@ fn analyze_inner(data: &[u8], opts: &Options, depth: u8) -> Result<Analysis> {
         .context("unrecognized input (not FDT/FIT, DTS, kernel config, or U-Boot environment)")
 }
 
-/// Read and analyze a file.
-pub fn analyze_file(path: &Path, opts: &Options) -> Result<Analysis> {
-    let meta =
-        std::fs::metadata(path).with_context(|| format!("cannot stat {}", path.display()))?;
-    if meta.len() > 512 << 20 {
+/// Largest input that is read into memory.
+pub const MAX_INPUT_SIZE: u64 = 512 << 20;
+
+/// What `stat` reported for a path, compared with the handle that is actually read.
+#[derive(PartialEq, Eq)]
+struct FileId {
+    len: u64,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+impl FileId {
+    fn of(meta: &std::fs::Metadata) -> Self {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        FileId {
+            len: meta.len(),
+            #[cfg(unix)]
+            dev: meta.dev(),
+            #[cfg(unix)]
+            ino: meta.ino(),
+        }
+    }
+}
+
+/// Read a regular file of at most [`MAX_INPUT_SIZE`] bytes.
+///
+/// The path is checked before it is opened, because opening a FIFO blocks and opening a
+/// device has side effects, and the opened handle is checked again (regular file, same
+/// size, same device and inode on Unix), because the path can be swapped in between.
+/// With `follow_symlinks` unset the path itself must be a regular file. What remains is
+/// the instant between the check and `open`: closing it needs `O_NOFOLLOW | O_NONBLOCK`,
+/// which std does not expose portably.
+fn read_regular(path: &Path, follow_symlinks: bool) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let before = if follow_symlinks {
+        std::fs::metadata(path)
+    } else {
+        std::fs::symlink_metadata(path)
+    }
+    .with_context(|| format!("cannot stat {}", path.display()))?;
+    if !before.is_file() {
+        bail!("not a regular file");
+    }
+    if before.len() > MAX_INPUT_SIZE {
         bail!("file is larger than 512 MiB; extract the relevant partition first");
     }
-    let data = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
-    analyze_bytes(&data, opts)
+    let file =
+        std::fs::File::open(path).with_context(|| format!("cannot read {}", path.display()))?;
+    let meta = file
+        .metadata()
+        .with_context(|| format!("cannot stat {}", path.display()))?;
+    if !meta.is_file() || FileId::of(&meta) != FileId::of(&before) {
+        bail!("file changed while it was being read");
+    }
+    let mut data = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+    file.take(MAX_INPUT_SIZE + 1)
+        .read_to_end(&mut data)
+        .with_context(|| format!("cannot read {}", path.display()))?;
+    if data.len() as u64 > MAX_INPUT_SIZE {
+        bail!("file changed while it was being read");
+    }
+    Ok(data)
+}
+
+/// Read and analyze a file named by the user (symlinks are followed).
+pub fn analyze_file(path: &Path, opts: &Options) -> Result<Analysis> {
+    analyze_bytes(&read_regular(path, true)?, opts)
+}
+
+/// Read and analyze a file found while walking an untrusted directory: it must be a
+/// regular file itself, a symlink is not followed.
+pub fn analyze_walked_file(path: &Path, opts: &Options) -> Result<Analysis> {
+    analyze_bytes(&read_regular(path, false)?, opts)
 }
 
 /// File names worth auditing when scanning a directory.
@@ -296,5 +363,26 @@ mod tests {
         assert!(interesting_name("image.itb"));
         assert!(interesting_name("config-6.1.0"));
         assert!(!interesting_name("passwd"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn walked_files_are_not_read_through_symlinks() {
+        let dir = std::env::temp_dir().join(format!("bootlint-lib-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let real = dir.join("real.env");
+        std::fs::write(&real, "bootdelay=3\nbootcmd=bootz 0\n").unwrap();
+        let link = dir.join("uEnv.txt");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let opts = Options::default();
+        assert_eq!(analyze_walked_file(&real, &opts).unwrap().kind, "uboot-env");
+        // Named by the user: followed. Found by the walk: refused.
+        assert_eq!(analyze_file(&link, &opts).unwrap().kind, "uboot-env");
+        let err = analyze_walked_file(&link, &opts).unwrap_err().to_string();
+        assert!(err.contains("not a regular file"), "{err}");
+        // Directories are not regular files either.
+        assert!(analyze_file(&dir, &opts).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

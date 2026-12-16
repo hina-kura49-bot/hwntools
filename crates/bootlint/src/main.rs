@@ -2,7 +2,9 @@
 
 use bootlint::finding::Severity;
 use bootlint::report::{self, FileReport};
-use bootlint::{InputKind, Options, analyze_file, env, interesting_name, rules};
+use bootlint::{
+    InputKind, Options, analyze_file, analyze_walked_file, env, interesting_name, rules,
+};
 use clap::{Parser, ValueEnum};
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -89,9 +91,19 @@ fn parse_num(s: &str) -> Result<usize, String> {
     r.map_err(|e| format!("invalid number '{s}': {e}"))
 }
 
-fn collect(path: &Path, out: &mut Vec<PathBuf>, depth: usize) {
+/// An input to audit. Files found by walking a directory are untrusted names: they are
+/// only read if they are regular files and never through a symlink.
+struct Input {
+    path: PathBuf,
+    walked: bool,
+}
+
+fn collect(path: &Path, out: &mut Vec<Input>, depth: usize) {
     if !path.is_dir() {
-        out.push(path.to_path_buf());
+        out.push(Input {
+            path: path.to_path_buf(),
+            walked: depth > 0,
+        });
         return;
     }
     if depth > 8 {
@@ -103,22 +115,30 @@ fn collect(path: &Path, out: &mut Vec<PathBuf>, depth: usize) {
     let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
     entries.sort();
     for p in entries {
-        if p.is_symlink() {
+        // lstat: FIFOs, sockets and device nodes must not be opened (a FIFO blocks
+        // forever), and symlinks may point outside the scanned directory.
+        let Ok(meta) = std::fs::symlink_metadata(&p) else {
             continue;
-        }
-        if p.is_dir() {
+        };
+        let ft = meta.file_type();
+        if ft.is_dir() {
             collect(&p, out, depth + 1);
-        } else if p
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(interesting_name)
-            || has_fdt_magic(&p)
+        } else if ft.is_file()
+            && (p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(interesting_name)
+                || has_fdt_magic(&p))
         {
-            out.push(p);
+            out.push(Input {
+                path: p,
+                walked: true,
+            });
         }
     }
 }
 
+/// Only called for paths that `symlink_metadata` reported as regular files.
 fn has_fdt_magic(p: &Path) -> bool {
     use std::io::Read;
     let mut buf = [0u8; 4];
@@ -170,9 +190,14 @@ fn main() -> ExitCode {
     }
 
     let mut reports = Vec::new();
-    for path in &files {
-        let display = path.display().to_string();
-        match analyze_file(path, &opts) {
+    for input in &files {
+        let display = input.path.display().to_string();
+        let analysis = if input.walked {
+            analyze_walked_file(&input.path, &opts)
+        } else {
+            analyze_file(&input.path, &opts)
+        };
+        match analysis {
             Ok(mut a) => {
                 a.findings.retain(|f| f.severity >= cli.min_severity);
                 reports.push(FileReport {
