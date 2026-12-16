@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import gzip
+import io
 import json
 import lzma
 import os
@@ -251,6 +252,98 @@ def test_unpack_python_real_squashfs(tmp_path: Path) -> None:
     res = fw.unpack(image, tmp_path / "out", backend="python")
     assert res.rootfs
     assert (res.rootfs[0] / "etc" / "passwd").exists()
+
+
+def test_jffs2_needs_a_valid_node_header() -> None:
+    """#25: a bare ``85 19`` is not a JFFS2 node; a node with a good header CRC is."""
+    assert fw.find_signatures(img.fake_jffs2_noise(), names=["jffs2"]) == []
+    fs = img.jffs2_image(nodes=3)
+    image = b"\x00" * 0x100 + fs + b"\x00" * 0x100
+    hits = fw.find_signatures(image, names=["jffs2"])
+    assert len(hits) == 1  # one image, not one hit per node
+    assert hits[0].offset == 0x100
+    assert hits[0].size == len(fs.rstrip(b"\xff"))  # nodes, not the erased tail
+    assert "4 nodes" in hits[0].description
+
+
+def test_false_jffs2_does_not_hide_later_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#32: noise with ``85 19`` before a gzip cpio must not swallow the rest of the image."""
+    monkeypatch.setenv("PATH", str(tmp_path / "nobin"))
+    cpio = img.cpio_newc(
+        [
+            ("etc", 0o040755, b""),
+            ("etc/passwd", 0o100644, b"root::0:0\n"),
+            ("bin", 0o040755, b""),
+            ("bin/sh", 0o100755, b"\x7fELF"),
+        ]
+    )
+    image = tmp_path / "fw.bin"
+    image.write_bytes(img.fake_jffs2_noise() + gzip.compress(cpio))
+    res = fw.unpack(image, tmp_path / "out", backend="python")
+    assert not any(".jffs2" in str(p) for p in res.files)
+    assert res.rootfs
+
+
+@posix_only
+def test_jffs2_that_extracts_nothing_is_not_consumed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#32: when jefferson extracts nothing, the data after the match is still scanned."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    install_script(bindir, "jefferson", "import sys; sys.exit(0)")  # extracts nothing
+    monkeypatch.setenv("PATH", str(bindir))
+    payload = gzip.compress(img.tar_rootfs())
+    image = tmp_path / "fw.bin"
+    image.write_bytes(img.jffs2_image() + payload)
+    res = fw.unpack(image, tmp_path / "out", backend="python")
+    assert any("jefferson extracted nothing" in w for w in res.warnings)
+    assert not any(p.name.endswith(".jffs2.img") for p in res.files)
+    assert res.rootfs
+
+
+def test_unpack_zip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#43: the built-in extractor opens ZIP archives, safely."""
+    monkeypatch.setenv("PATH", str(tmp_path / "nobin"))
+    members = {
+        "meta.json": b"{}",
+        "fw/digital-0.bin": img.fake_jffs2_noise(),  # stored deflated: not carved again
+        "../escape.txt": b"x",
+        "/abs.txt": b"y",
+    }
+    image = tmp_path / "update.zip"
+    image.write_bytes(img.zip_archive(members))
+    res = fw.unpack(image, tmp_path / "out", backend="python")
+    root = tmp_path / "out" / "00000000.zip-root"
+    assert (root / "meta.json").read_bytes() == b"{}"
+    assert (root / "fw" / "digital-0.bin").read_bytes() == members["fw/digital-0.bin"]
+    assert not (tmp_path / "escape.txt").exists()
+    assert not (tmp_path / "out" / "escape.txt").exists()
+    assert (root / "abs.txt").read_bytes() == b"y"  # made relative, as for tar and cpio
+    assert sum("zip: skipped unsafe member" in w for w in res.warnings) == 1
+    assert not any(".jffs2" in str(p) for p in res.files)
+
+
+def test_unpack_zip_embedded_and_encrypted(tmp_path: Path) -> None:
+    import struct
+    import zipfile
+
+    raw = bytearray(img.zip_archive({"secret.bin": b"s" * 100, "plain.txt": b"hello"}))
+    # Mark the first member as encrypted (flag bit 0) in both headers.
+    local = raw.find(b"PK\x03\x04")
+    central = raw.find(b"PK\x01\x02")
+    struct.pack_into("<H", raw, local + 6, struct.unpack_from("<H", raw, local + 6)[0] | 1)
+    struct.pack_into("<H", raw, central + 8, struct.unpack_from("<H", raw, central + 8)[0] | 1)
+    image = tmp_path / "fw.bin"
+    image.write_bytes(b"\xff" * 0x40 + bytes(raw) + b"\xff" * 0x40)
+    assert zipfile.is_zipfile(io.BytesIO(bytes(raw)))
+    res = fw.unpack(image, tmp_path / "out", backend="python")
+    root = tmp_path / "out" / "00000040.zip-root"
+    assert (root / "plain.txt").read_bytes() == b"hello"
+    assert not (root / "secret.bin").exists()
+    assert any("encrypted" in w and "secret.bin" in w for w in res.warnings)
 
 
 def test_unpack_refuses_bad_outdirs(tmp_path: Path) -> None:
@@ -822,3 +915,22 @@ def test_unpack_force_refuses_unknown_directories(tmp_path: Path) -> None:
     empty.mkdir()
     fw.unpack(image, empty, backend="python")
     assert (empty / ".hwntools" / "unpack.json").is_file()
+
+
+def test_unsized_carve_stops_at_the_next_sized_match(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#32: a carve whose size is unknown must not run over a validated object after it."""
+    import struct
+
+    monkeypatch.setenv("PATH", str(tmp_path / "nobin"))
+    sq3 = bytearray(b"hsqs" + b"\x00" * 92)  # SquashFS 3.x: the header gives no size
+    struct.pack_into("<3I", sq3, 4, 5, 0, 65536)
+    struct.pack_into("<2H", sq3, 28, 3, 0)
+    fit = img.fdt()
+    image = tmp_path / "fw.bin"
+    image.write_bytes(b"\x00" * 0x10 + bytes(sq3) + b"\x00" * 0x100 + fit + b"\x00" * 0x10)
+    res = fw.unpack(image, tmp_path / "out", backend="python")
+    carved = next(p for p in res.files if p.name.endswith(".squashfs.img"))
+    assert carved.stat().st_size == 96 + 0x100
+    assert res.dtbs

@@ -75,6 +75,16 @@ connected devices as hostile input.
   without output says so (and where the log is) instead of ending in an empty error. A Docker
   run that wrote no report is no longer taken for a success because native unblob left one
   (#24).
+- JFFS2 is only recognised when a node header checks out (known node type, sane length and
+  header CRC), and one match covers the whole run of nodes, with its real size. The 2-byte
+  magic alone gave over a thousand hits inside compressed kernels and in plain PDFs (#25).
+- Built-in extractor: a carve whose external extractor produced nothing no longer counts as
+  consumed, so the data after it is still scanned (with a "likely a false positive"
+  warning), and a carve whose size is unknown stops at the next validated object instead of
+  running to the end of the image and hiding it (#32).
+- Built-in extractor: ZIP archives (at offset 0 or embedded) are extracted with the same path
+  and size checks as tar and cpio; encrypted members and symlinks are reported, not
+  extracted, and nothing inside the archive is carved again (#43).
 
 ## [0.4.0] - 2026-12-07
 

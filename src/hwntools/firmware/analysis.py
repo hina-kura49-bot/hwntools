@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import re
 import struct
+import zlib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
@@ -90,6 +91,9 @@ class Signature:
     magic: bytes
     parse: Parser | None = None
     description: str = ""
+    #: Report one match for the whole object: later hits of the same signature inside a
+    #: sized match are dropped (every JFFS2 node starts with the magic).
+    merge: bool = False
 
 
 def _uimage(data: bytes, off: int) -> tuple[str, int | None, dict[str, object]] | None:
@@ -200,6 +204,51 @@ def _lzma(data: bytes, off: int) -> tuple[str, int | None, dict[str, object]] | 
     return (f"LZMA compressed data, dict {dict_size}", None, {"uncompressed_size": usize})
 
 
+#: JFFS2 node types; a node is marked obsolete by clearing the 0x2000 ("accurate") bit.
+_JFFS2_TYPES = {0xE001, 0xE002, 0x2003, 0x2004, 0x2006, 0xE008, 0xE009}
+_JFFS2_MAX_NODE = 1 << 20
+_JFFS2_GAP = re.compile(rb"(?:\xff\xff\xff\xff|\x00\x00\x00\x00)+")
+
+
+def _jffs2_node(data: bytes, off: int) -> int | None:
+    """Length of the little-endian JFFS2 node at *off* (padded to 4), or None if the header
+    is not a node: magic, known node type, sane length and the header CRC must all agree."""
+    hdr = data[off : off + 12]
+    if len(hdr) < 12:
+        return None
+    magic: int
+    nodetype: int
+    totlen: int
+    hdr_crc: int
+    magic, nodetype, totlen, hdr_crc = struct.unpack("<HHII", hdr)
+    if magic != 0x1985 or (nodetype | 0x2000) not in _JFFS2_TYPES:
+        return None
+    if not 12 <= totlen <= _JFFS2_MAX_NODE or off + totlen > len(data):
+        return None
+    if (zlib.crc32(hdr[:8], 0xFFFFFFFF) ^ 0xFFFFFFFF) & 0xFFFFFFFF != hdr_crc:
+        return None
+    return (totlen + 3) & ~3
+
+
+def _jffs2(data: bytes, off: int) -> tuple[str, int | None, dict[str, object]] | None:
+    """Walk the nodes from *off* over erased (0xFF) or zeroed gaps; the size ends at the
+    last valid node."""
+    step = _jffs2_node(data, off)
+    if step is None:
+        return None
+    nodes, pos = 0, off
+    end = off
+    while step is not None:
+        nodes += 1
+        pos += step
+        end = pos
+        gap = _JFFS2_GAP.match(data, pos)
+        if gap:
+            pos = gap.end()
+        step = _jffs2_node(data, pos)
+    return (f"JFFS2 filesystem (LE), {nodes} nodes, size {end - off}", end - off, {"nodes": nodes})
+
+
 SIGNATURES: tuple[Signature, ...] = (
     Signature("uimage", b"\x27\x05\x19\x56", _uimage, "U-Boot legacy image"),
     Signature("fdt", b"\xd0\x0d\xfe\xed", _fdt, "Device tree blob / FIT image"),
@@ -214,7 +263,7 @@ SIGNATURES: tuple[Signature, ...] = (
     Signature("lz4", b"\x04\x22\x4d\x18", None, "LZ4 frame"),
     Signature("cpio", b"070701", None, "cpio archive (newc)"),
     Signature("cramfs", b"\x45\x3d\xcd\x28", None, "CramFS"),
-    Signature("jffs2", b"\x85\x19", None, "JFFS2 node (LE)"),
+    Signature("jffs2", b"\x85\x19", _jffs2, "JFFS2 filesystem (LE)", merge=True),
     Signature("ubi", b"UBI#", None, "UBI erase counter header"),
     Signature("ubifs", b"\x31\x18\x10\x06", None, "UBIFS node"),
     Signature("zip", b"PK\x03\x04", None, "ZIP archive"),
@@ -259,11 +308,14 @@ def find_signatures(
         if wanted is not None and sig.name not in wanted:
             continue
         found = 0
+        merged_until = 0
         for m in re.finditer(re.escape(sig.magic), data):
             if limit > 0 and found > limit:  # one more than the limit: enough to know
                 break
             off = m.start()
             if alignment > 1 and off % alignment:
+                continue
+            if off < merged_until:
                 continue
             if sig.parse is not None:
                 parsed = sig.parse(data, off)
@@ -277,6 +329,8 @@ def find_signatures(
                 desc = data[off : end if end != -1 else off + 40].decode("latin-1").strip()
             matches.append(SignatureMatch(off, sig.name, desc, size, info))
             found += 1
+            if sig.merge and size:
+                merged_until = off + size
     matches.sort(key=lambda x: (x.offset, x.name))
     if limit > 0 and len(matches) > limit:
         del matches[limit:]

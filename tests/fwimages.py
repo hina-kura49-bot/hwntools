@@ -167,3 +167,45 @@ def full_image() -> bytes:
         pad,
     ]
     return b"".join(parts)
+
+
+def _mtd_crc(data: bytes) -> int:
+    """JFFS2's CRC32: no pre- or post-inversion."""
+    return (zlib.crc32(data, 0xFFFFFFFF) ^ 0xFFFFFFFF) & 0xFFFFFFFF
+
+
+def jffs2_node(nodetype: int = 0xE001, body: bytes = b"\x00" * 28) -> bytes:
+    """One little-endian JFFS2 node with a valid header CRC, padded to 4 bytes."""
+    totlen = 12 + len(body)
+    head = struct.pack("<HHI", 0x1985, nodetype, totlen)
+    node = head + struct.pack("<I", _mtd_crc(head)) + body
+    return node + b"\xff" * (-len(node) % 4)
+
+
+def jffs2_image(nodes: int = 3) -> bytes:
+    """A few nodes, a cleanmarker and erased (0xFF) space: enough for the node walk."""
+    out = jffs2_node(0x2003, b"")  # cleanmarker
+    for i in range(nodes):
+        out += jffs2_node(0xE001, bytes([i]) * 40)
+    return out + b"\xff" * 64
+
+
+def zip_archive(members: dict[str, bytes]) -> bytes:
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in members.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def fake_jffs2_noise(count: int = 50, seed: int = 1) -> bytes:
+    """Random-looking data with plenty of bare ``85 19`` magics (as in compressed data)."""
+    import random
+
+    rnd = random.Random(seed)
+    out = bytearray(rnd.randbytes(64 * count))
+    for i in range(count):
+        out[i * 64 + 7 : i * 64 + 9] = b"\x85\x19"
+    return bytes(out)

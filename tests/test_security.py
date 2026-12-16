@@ -120,11 +120,11 @@ def test_uimage_name_file_goes_through_the_guard(tmp_path: Path) -> None:
 
 
 def test_find_signatures_caps_the_number_of_matches() -> None:
-    data = b"\x85\x19" * 5000  # the 2-byte JFFS2 magic, 5000 times
+    data = b"BZh" * 5000  # the bzip2 magic (no header check), 5000 times
     capped = fw.find_signatures(data, max_matches=100)
     assert len(capped) == 100
     assert capped.truncated
-    assert [m.offset for m in capped] == list(range(0, 200, 2))  # the lowest offsets survive
+    assert [m.offset for m in capped] == list(range(0, 300, 3))  # the lowest offsets survive
     everything = fw.find_signatures(data, max_matches=0)
     assert len(everything) == 5000
     assert not everything.truncated
@@ -139,7 +139,7 @@ def test_sigs_cli_reports_truncation(
 
     monkeypatch.setattr(analysis, "MAX_MATCHES", 10)
     blob = tmp_path / "blob.bin"
-    blob.write_bytes(b"\x85\x19" * 50)
+    blob.write_bytes(b"BZh" * 50)
     assert main(["sigs", str(blob)]) == 0
     captured = capsys.readouterr()
     assert len(captured.out.splitlines()) == 10
