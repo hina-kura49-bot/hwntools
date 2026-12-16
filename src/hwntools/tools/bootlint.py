@@ -115,15 +115,17 @@ def audit(
     )
     if not plist:
         raise ValueError("audit() needs at least one path")
-    args = [*plist, "--json"]
+    # Options as --opt=value, paths after "--": see fwsift.scan().
+    args = ["--json"]
     if type != "auto":
-        args += ["--type", type]
+        args.append(f"--type={type}")
     if env_size is not None:
-        args += ["--env-size", str(env_size)]
+        args.append(f"--env-size={env_size}")
     if env_offset is not None:
-        args += ["--env-offset", str(env_offset)]
+        args.append(f"--env-offset={env_offset}")
     if min_severity:
-        args += ["--min-severity", min_severity]
+        args.append(f"--min-severity={min_severity}")
+    args += ["--", *plist]
     # Exit 2 with a JSON body means "some file failed to analyse"; without a body it is fatal.
     data, code, _ = run_json("bootlint", args, ok_codes=(0, 1), json_on_codes=(2,), timeout=timeout)
     return parse(data, code)

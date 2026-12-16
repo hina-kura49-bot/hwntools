@@ -32,6 +32,7 @@ from typing import Any
 from ..context import context
 from ..exceptions import HwnError, ToolNotFoundError
 from ..log import log
+from ..tools._common import which
 from ..util.misc import safe_text
 from ._fallback import FallbackExtractor, Limits
 from ._safe import ExtractionLimitError, UnsafePathError
@@ -214,7 +215,7 @@ def classify_tree(outdir: Path) -> dict[str, list[Path]]:
 
 def docker_available(image: str = DOCKER_IMAGE) -> bool:
     """True if ``docker`` works and *image* is present locally (never pulls)."""
-    exe = shutil.which("docker")
+    exe = which("docker")
     if exe is None:
         return False
     try:
@@ -329,7 +330,7 @@ def _bind_mount(source: Path, target: str, readonly: bool = False) -> str:
 def _unblob_docker(
     image: Path, outdir: Path, timeout: float, docker_image: str
 ) -> tuple[Any, list[str]]:
-    exe = shutil.which("docker")
+    exe = which("docker")
     if exe is None:
         raise ToolNotFoundError("docker not found on PATH")
     meta = outdir / _META
@@ -521,7 +522,7 @@ def unpack(
     for name in order:
         try:
             if name == "unblob":
-                exe = shutil.which("unblob")
+                exe = which("unblob")
                 if exe is None:
                     if explicit:
                         raise ToolNotFoundError("unblob not found on PATH (pipx install unblob)")
@@ -557,7 +558,7 @@ def unpack(
                 warnings += [f"unblob (docker): {p}" for p in problems]
                 used = "unblob-docker"
             elif name == "binwalk":
-                exe = shutil.which("binwalk")
+                exe = which("binwalk")
                 if exe is None:
                     if explicit:
                         raise ToolNotFoundError("binwalk not found on PATH")

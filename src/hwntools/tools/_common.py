@@ -29,6 +29,7 @@ __all__ = [
     "find_tool",
     "run_json",
     "severity_rank",
+    "which",
 ]
 
 Severity = Literal["info", "low", "medium", "high", "critical"]
@@ -186,13 +187,45 @@ class Report:
         return [f for f in self.findings if severity_rank(f.severity) >= floor]
 
 
+def which(cmd: str) -> str | None:
+    """Like :func:`shutil.which`, but a bare command name is never found through the
+    current working directory.
+
+    hwntools is often run from a directory full of extracted firmware. Windows looks for
+    programs in the working directory first, and a ``PATH`` entry such as ``.`` or an empty
+    one does the same elsewhere; a file called ``unblob`` or ``fwsift.exe`` in the firmware
+    must not run because of that. Only absolute ``PATH`` entries are searched. A *cmd* with a
+    directory part (``./flashrom``, ``/opt/x/flashrom``) is the caller's explicit choice.
+    """
+    if os.path.dirname(cmd):
+        return shutil.which(cmd)
+    for entry in os.environ.get("PATH", os.defpath).split(os.pathsep):
+        if not entry or not os.path.isabs(entry):
+            continue
+        found = shutil.which(cmd, path=entry)
+        if found and _same_dir(os.path.dirname(found), entry):
+            return found
+        if sys.platform == "win32":  # pragma: no cover - the working directory hid *entry*
+            direct = _executable(Path(entry), cmd)
+            if direct:
+                return direct
+    return None
+
+
+def _same_dir(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
 def find_tool(name: str) -> str:
     """Locate the *name* binary.
 
     Order: ``$HWNTOOLS_<NAME>`` (path to the executable), the scripts directory of the running
     Python environment (where ``pip install hwntools`` puts the prebuilt binaries, also
-    when the environment is not activated, e.g. under pipx), ``PATH``, pip's ``--user``
-    scripts directory, ``~/.cargo/bin``. Raises :class:`ToolNotFoundError` with an install hint.
+    when the environment is not activated, e.g. under pipx), pip's ``--user`` scripts
+    directory, ``~/.cargo/bin``, then ``PATH`` (see :func:`which`: never the working
+    directory). The places an install puts the tools come before ``PATH`` so that a
+    same-named program elsewhere cannot take their place. Raises :class:`ToolNotFoundError`
+    with an install hint.
     """
     override = os.environ.get(f"HWNTOOLS_{name.upper()}")
     if override:
@@ -202,15 +235,14 @@ def find_tool(name: str) -> str:
         if found:
             return found
         raise ToolNotFoundError(f"HWNTOOLS_{name.upper()}={override!r} is not an executable")
-    env_dir, *user_dirs = _script_dirs()
-    found = _executable(env_dir, name) or shutil.which(name)
-    if found:
-        return found
     cargo_bin = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")) / "bin"
-    for directory in (*user_dirs, cargo_bin):
+    for directory in (*_script_dirs(), cargo_bin):
         found = _executable(directory, name)
         if found:
             return found
+    on_path = which(name)
+    if on_path:
+        return on_path
     raise ToolNotFoundError(_install_hint(name))
 
 

@@ -89,15 +89,15 @@ def scan(
     p, t, s = _list(paths), _list(tools), _list(source)
     if not (p or t or s or discover):
         raise ValueError("give paths, tools or source (or discover=True to scan local configs)")
-    args = ["scan", *p]
-    for x in t:
-        args += ["--tools", x]
-    for x in s:
-        args += ["--source", x]
+    # Options as --opt=value, paths after "--": a path such as "--output=/x" must stay a path.
+    args = ["scan"]
+    args += [f"--tools={x}" for x in t]
+    args += [f"--source={x}" for x in s]
     args += ["--json", "--fail-on", "none"]
     if min_severity:
-        args += ["--min-severity", min_severity]
-    for rule in ignore:
-        args += ["--ignore", rule]
+        args.append(f"--min-severity={min_severity}")
+    args += [f"--ignore={rule}" for rule in ignore]
+    if p:
+        args += ["--", *p]
     data, code, _ = run_json("mcpwarden", args, ok_codes=(0, 1), timeout=timeout)
     return parse(data, code)

@@ -14,7 +14,6 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 from collections.abc import Sequence
@@ -23,6 +22,7 @@ from pathlib import Path
 
 from .exceptions import HwnError, SafetyError, ToolNotFoundError
 from .log import log
+from .tools._common import which
 
 __all__ = ["FlashChip", "Flashrom", "FlashromError", "parse_flashrom_chips"]
 
@@ -72,7 +72,7 @@ class Flashrom:
         self.chip = chip
         self.timeout = timeout
         self.extra_args = list(extra_args)
-        exe = shutil.which(flashrom)
+        exe = which(flashrom)
         if exe is None:
             raise ToolNotFoundError(f"{flashrom!r} not found on PATH (install flashrom)")
         self.exe = exe
@@ -118,8 +118,15 @@ class Flashrom:
             )
         return chips
 
+    @staticmethod
+    def _path_arg(path: str | os.PathLike[str]) -> str:
+        """*path* as a flashrom argument. flashrom has no ``--``, so a relative name that
+        starts with ``-`` gets a ``./`` in front and cannot be read as an option."""
+        text = os.fspath(path)
+        return f".{os.sep}{text}" if text.startswith("-") else text
+
     def _read_once(self, path: Path) -> bytes:
-        self._run("-r", str(path))
+        self._run("-r", self._path_arg(path))
         return path.read_bytes()
 
     def read(
@@ -164,7 +171,7 @@ class Flashrom:
         if not path.is_file():
             raise FileNotFoundError(path)
         log.warn("Writing %s to flash", path)
-        args = ["-w", str(path)]
+        args = ["-w", self._path_arg(path)]
         if not verify:
             args.append("-n")
         self._run(*args)
@@ -180,7 +187,7 @@ class Flashrom:
     def verify(self, image: str | os.PathLike[str]) -> bool:
         """Compare chip contents with *image* (``flashrom -v``)."""
         try:
-            self._run("-v", str(image))
+            self._run("-v", self._path_arg(image))
         except FlashromError:
             return False
         return True

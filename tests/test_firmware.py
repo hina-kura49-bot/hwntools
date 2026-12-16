@@ -539,7 +539,7 @@ def test_analyze_with_fake_tools(
     assert d["summary"]["critical"] >= 1
     assert d["components"]
     calls = _log(tmp_path)
-    assert any(c[0] == "BOOTLINT" and "--type" in c and "env-bin" in c for c in calls)
+    assert any(c[0] == "BOOTLINT" and "--type=env-bin" in c for c in calls)
     assert any(c[0] == "BOOTLINT" and "--type" not in c for c in calls)
 
 

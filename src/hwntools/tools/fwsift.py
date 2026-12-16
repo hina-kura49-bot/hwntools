@@ -120,15 +120,17 @@ def scan(
     *image* adds a raw image to triage next to a rootfs directory. ``osv=True`` queries
     api.osv.dev for known vulnerabilities (network access).
     """
-    args = [os.fspath(target), "--json"]
+    # Values go in as --opt=value and paths after "--": a name that starts with "-" (they come
+    # from firmware and from callers' globs) must never be read as an option of the tool.
+    args = ["--json"]
     if image is not None:
-        args += ["--image", os.fspath(image)]
+        args.append(f"--image={os.fspath(image)}")
     if osv:
         args.append("--osv")
     if min_severity:
-        args += ["--min-severity", min_severity]
+        args.append(f"--min-severity={min_severity}")
     if max_file_size_mib is not None:
         args += ["--max-file-size", str(max_file_size_mib)]
-    args += list(extra_args)
+    args += [*extra_args, "--", os.fspath(target)]
     data, code, _ = run_json("fwsift", args, ok_codes=(0, 1), timeout=timeout)
     return parse(data, code)

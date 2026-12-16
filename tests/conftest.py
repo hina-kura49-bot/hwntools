@@ -44,3 +44,6 @@ def _hide_installed_tools(
     if request.node.get_closest_marker("real_script_dirs"):
         return
     monkeypatch.setattr(_common, "_script_dirs", lambda: [_empty_scripts_dir])
+    # ~/.cargo/bin comes before PATH in find_tool(): a developer's `cargo install`ed tools
+    # must not take the place of the fakes either.
+    monkeypatch.setenv("CARGO_HOME", str(_empty_scripts_dir))

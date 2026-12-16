@@ -183,20 +183,22 @@ def analyze(
         if isinstance(capture, (str, os.PathLike))
         else [os.fspath(c) for c in capture]
     )
-    args = [*files, "--json"]
+    # Options as --opt=value, paths after "--": see fwsift.scan().
+    args = ["--json"]
     if fmt:
-        args += ["--format", fmt]
+        args.append(f"--format={fmt}")
     if samplerate is not None:
-        args += ["--samplerate", str(samplerate)]
+        args.append(f"--samplerate={samplerate}")
     if unitsize is not None:
-        args += ["--unitsize", str(unitsize)]
+        args.append(f"--unitsize={unitsize}")
     for ch in channels:
-        args += ["--channel", str(ch)]
+        args.append(f"--channel={ch}")
     if baud is not None:
-        args += ["--baud", str(baud)]
+        args.append(f"--baud={baud}")
     if framing:
-        args += ["--framing", framing]
+        args.append(f"--framing={framing}")
     if top is not None:
-        args += ["--top", str(top)]
+        args.append(f"--top={top}")
+    args += ["--", *files]
     data, code, _ = run_json("baudhound", args, ok_codes=(0,), timeout=timeout)
     return parse(data, code)
