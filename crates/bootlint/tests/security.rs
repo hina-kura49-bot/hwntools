@@ -123,3 +123,74 @@ fn directory_scan_does_not_open_fifos() {
             .contains("not a regular file")
     );
 }
+
+#[test]
+fn dts_with_many_properties_parses_in_linear_time() {
+    let dir = TempDir::new("quad-dts");
+    let mut text = String::from("/dts-v1/;\n/ { compatible = \"x\"; n { ");
+    for i in 0..150_000 {
+        text.push_str(&format!("p{i:x};"));
+    }
+    text.push_str(" }; m { ");
+    for i in 0..40_000 {
+        text.push_str(&format!("c{i:x} {{ }};"));
+    }
+    text.push_str(" }; };\n");
+    let p = dir.write("big.dts", text.as_bytes());
+    let mut cmd = bin();
+    cmd.arg(&p).arg("--json");
+    let out = run_within(&dir, cmd, Duration::from_secs(20));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["files"][0]["kind"], "dts");
+}
+
+#[test]
+fn hush_keyword_runs_are_handled_in_linear_time() {
+    let dir = TempDir::new("quad-if");
+    let text = format!("bootdelay=3\nbootcmd={}bootz 0\n", "if ".repeat(300_000));
+    let p = dir.write("if.env", text.as_bytes());
+    let mut cmd = bin();
+    cmd.arg(&p).arg("--json");
+    let out = run_within(&dir, cmd, Duration::from_secs(20));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let ids = v["files"][0]["findings"].to_string();
+    assert!(ids.contains("BL-ENV-007"), "{ids}");
+}
+
+#[test]
+fn fit_with_many_images_and_references_is_handled_in_linear_time() {
+    let dir = TempDir::new("quad-fit");
+    let n = 100_000;
+    let mut images = bootlint::fdt::Node::new("images");
+    for i in 0..n {
+        images
+            .children
+            .push(bootlint::fdt::Node::new(format!("i{i:x}")));
+    }
+    let missing: Vec<String> = (0..n).map(|i| format!("m{i:x}")).collect();
+    let refs: Vec<&str> = missing.iter().map(String::as_str).collect();
+    let conf = bootlint::fdt::Node::new("conf-1")
+        .prop_strs("loadables", &refs)
+        .child(bootlint::fdt::Node::new("signature-1").prop_strs("hashed-nodes", &refs));
+    let root = bootlint::fdt::Node::new("/")
+        .child(images)
+        .child(bootlint::fdt::Node::new("configurations").child(conf));
+    let p = dir.write("big.itb", &bootlint::fdt::write(&root));
+    let mut cmd = bin();
+    cmd.arg(&p).arg("--json");
+    let out = run_within(&dir, cmd, Duration::from_secs(30));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["files"][0]["kind"], "fit");
+}
+
+#[test]
+fn fdt_node_count_is_capped() {
+    let mut root = bootlint::fdt::Node::new("/");
+    for i in 0..300_000 {
+        root.children
+            .push(bootlint::fdt::Node::new(format!("n{i:x}")));
+    }
+    let blob = bootlint::fdt::write(&root);
+    let err = bootlint::fdt::parse(&blob).unwrap_err().to_string();
+    assert!(err.contains("too many nodes"), "{err}");
+}

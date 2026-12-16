@@ -5,12 +5,100 @@
 //! macros are not expanded: unknown identifiers inside `< >` become 0, and
 //! `/incbin/` data becomes empty. `#include` lines are ignored.
 
-use crate::fdt::Node;
+use crate::fdt::{MAX_NODES, MAX_PROPS, Node};
 use anyhow::{Result, anyhow, bail};
+use std::collections::HashMap;
+
+/// Top-level `/ { ... };` and `&label { ... };` blocks accepted in one source file. Each
+/// overlay block searches the tree for its label, so the count is bounded.
+pub const MAX_BLOCKS: usize = 4096;
+
+/// A node under construction. Properties and children are indexed by name, so that
+/// redefinitions and merged blocks cost a lookup instead of a scan of all siblings.
+#[derive(Default)]
+struct PNode {
+    name: String,
+    labels: Vec<String>,
+    props: Vec<(String, Vec<u8>)>,
+    prop_index: HashMap<String, usize>,
+    children: Vec<PNode>,
+    child_index: HashMap<String, usize>,
+}
+
+impl PNode {
+    fn new(name: impl Into<String>) -> Self {
+        PNode {
+            name: name.into(),
+            ..Default::default()
+        }
+    }
+
+    fn set_prop(&mut self, name: String, value: Vec<u8>) {
+        match self.prop_index.get(&name) {
+            Some(&i) => self.props[i].1 = value,
+            None => {
+                self.prop_index.insert(name.clone(), self.props.len());
+                self.props.push((name, value));
+            }
+        }
+    }
+
+    /// Add a child, merging it into an existing child of the same name.
+    fn add_child(&mut self, child: PNode) {
+        match self.child_index.get(&child.name) {
+            Some(&i) => self.children[i].merge(child),
+            None => {
+                self.child_index
+                    .insert(child.name.clone(), self.children.len());
+                self.children.push(child);
+            }
+        }
+    }
+
+    fn merge(&mut self, src: PNode) {
+        for (k, v) in src.props {
+            self.set_prop(k, v);
+        }
+        self.labels.extend(src.labels);
+        for c in src.children {
+            self.add_child(c);
+        }
+    }
+
+    fn find_label_mut(&mut self, label: &str) -> Option<&mut PNode> {
+        if self.labels.iter().any(|l| l == label) {
+            return Some(self);
+        }
+        self.children
+            .iter_mut()
+            .find_map(|c| c.find_label_mut(label))
+    }
+
+    fn find_path_mut(&mut self, path: &str) -> Option<&mut PNode> {
+        let mut cur = self;
+        for part in path.split('/').filter(|p| !p.is_empty()) {
+            let i = *cur.child_index.get(part)?;
+            cur = &mut cur.children[i];
+        }
+        Some(cur)
+    }
+
+    fn into_node(self) -> Node {
+        Node {
+            name: self.name,
+            props: self.props,
+            children: self.children.into_iter().map(PNode::into_node).collect(),
+            labels: self.labels,
+        }
+    }
+}
 
 struct Parser<'a> {
     s: &'a [u8],
     pos: usize,
+    nodes: usize,
+    props: usize,
+    blocks: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -152,8 +240,8 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_file(&mut self) -> Result<Node> {
-        let mut root = Node::new("/");
-        let mut overlays: Vec<(String, Node)> = Vec::new();
+        let mut root = PNode::new("/");
+        let mut overlays: Vec<(String, PNode)> = Vec::new();
         loop {
             self.skip_ws();
             if self.peek().is_none() {
@@ -192,7 +280,8 @@ impl<'a> Parser<'a> {
                     self.word()
                 };
                 self.expect(b'{')?;
-                let mut n = Node::new(label.clone());
+                self.count_block()?;
+                let mut n = PNode::new(label.clone());
                 self.parse_body(&mut n, 1)?;
                 overlays.push((label, n));
                 continue;
@@ -200,27 +289,52 @@ impl<'a> Parser<'a> {
             let labels = self.labels();
             if self.eat(b'/') {
                 self.expect(b'{')?;
-                let mut n = Node::new("/");
+                self.count_block()?;
+                let mut n = PNode::new("/");
                 self.parse_body(&mut n, 1)?;
                 root.labels.extend(labels);
-                merge(&mut root, n);
+                root.merge(n);
                 continue;
             }
             bail!(self.err("unexpected token at top level"));
         }
         for (label, n) in overlays {
             if label.starts_with('/') {
-                if let Some(t) = find_path_mut(&mut root, &label) {
-                    merge(t, n);
+                if let Some(t) = root.find_path_mut(&label) {
+                    t.merge(n);
                 }
-            } else if let Some(t) = find_label_mut(&mut root, &label) {
-                merge(t, n);
+            } else if let Some(t) = root.find_label_mut(&label) {
+                t.merge(n);
             } else {
                 // Unresolved reference: keep it so its properties are still audited.
                 root.children.push(n);
             }
         }
-        Ok(root)
+        Ok(root.into_node())
+    }
+
+    fn count_block(&mut self) -> Result<()> {
+        self.blocks += 1;
+        if self.blocks > MAX_BLOCKS {
+            bail!(self.err(&format!("too many top-level blocks (limit {MAX_BLOCKS})")));
+        }
+        Ok(())
+    }
+
+    fn count_node(&mut self) -> Result<()> {
+        self.nodes += 1;
+        if self.nodes > MAX_NODES {
+            bail!(self.err(&format!("too many nodes (limit {MAX_NODES})")));
+        }
+        Ok(())
+    }
+
+    fn count_prop(&mut self) -> Result<()> {
+        self.props += 1;
+        if self.props > MAX_PROPS {
+            bail!(self.err(&format!("too many properties (limit {MAX_PROPS})")));
+        }
+        Ok(())
     }
 
     fn labels(&mut self) -> Vec<String> {
@@ -241,7 +355,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Parse node contents after `{` up to and including `};`.
-    fn parse_body(&mut self, node: &mut Node, depth: usize) -> Result<()> {
+    fn parse_body(&mut self, node: &mut PNode, depth: usize) -> Result<()> {
         if depth > 64 {
             bail!(self.err("nesting too deep"));
         }
@@ -275,25 +389,23 @@ impl<'a> Parser<'a> {
             match self.peek() {
                 Some(b'{') => {
                     self.pos += 1;
-                    let mut child = Node::new(name);
+                    self.count_node()?;
+                    let mut child = PNode::new(name);
                     child.labels = labels;
                     self.parse_body(&mut child, depth + 1)?;
-                    if let Some(existing) = node.children.iter_mut().find(|c| c.name == child.name)
-                    {
-                        merge(existing, child);
-                    } else {
-                        node.children.push(child);
-                    }
+                    node.add_child(child);
                 }
                 Some(b';') => {
                     self.pos += 1;
-                    node.set_prop(&name, Vec::new());
+                    self.count_prop()?;
+                    node.set_prop(name, Vec::new());
                 }
                 Some(b'=') => {
                     self.pos += 1;
                     let value = self.value()?;
                     self.expect(b';')?;
-                    node.set_prop(&name, value);
+                    self.count_prop()?;
+                    node.set_prop(name, value);
                 }
                 _ => bail!(self.err(&format!("unexpected character after '{name}'"))),
             }
@@ -460,40 +572,6 @@ fn parse_int(w: &str) -> Option<u32> {
     }
 }
 
-fn merge(dst: &mut Node, src: Node) {
-    for (k, v) in src.props {
-        dst.set_prop(&k, v);
-    }
-    dst.labels.extend(src.labels);
-    for c in src.children {
-        if let Some(e) = dst.children.iter_mut().find(|e| e.name == c.name) {
-            merge(e, c);
-        } else {
-            dst.children.push(c);
-        }
-    }
-}
-
-fn find_label_mut<'a>(n: &'a mut Node, label: &str) -> Option<&'a mut Node> {
-    if n.labels.iter().any(|l| l == label) {
-        return Some(n);
-    }
-    for c in n.children.iter_mut() {
-        if let Some(f) = find_label_mut(c, label) {
-            return Some(f);
-        }
-    }
-    None
-}
-
-fn find_path_mut<'a>(n: &'a mut Node, path: &str) -> Option<&'a mut Node> {
-    let mut cur = n;
-    for part in path.split('/').filter(|p| !p.is_empty()) {
-        cur = cur.children.iter_mut().find(|c| c.name == part)?;
-    }
-    Some(cur)
-}
-
 /// Returns true if the text looks like device tree source.
 pub fn looks_like_dts(text: &str) -> bool {
     let t = text.trim_start();
@@ -506,6 +584,9 @@ pub fn parse(text: &str) -> Result<Node> {
     let mut p = Parser {
         s: text.as_bytes(),
         pos: 0,
+        nodes: 0,
+        props: 0,
+        blocks: 0,
     };
     p.parse_file()
 }
@@ -573,5 +654,41 @@ mod tests {
     fn detects_dts_text() {
         assert!(looks_like_dts(SAMPLE));
         assert!(!looks_like_dts("bootdelay=3\nbootcmd=run x\n"));
+    }
+
+    #[test]
+    fn redefinitions_and_merged_blocks_keep_their_order_and_last_value() {
+        let root = parse(
+            r#"/dts-v1/;
+            / { a = "1"; n { x = <1>; }; b; a = "2"; n { y; x = <2>; }; };
+            / { b = "3"; c; n { z; }; };
+            &{/n} { x = <3>; };
+            "#,
+        )
+        .unwrap();
+        let names: Vec<&str> = root.props.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(names, ["a", "b", "c"]);
+        assert_eq!(root.str("a").as_deref(), Some("2"));
+        assert_eq!(root.str("b").as_deref(), Some("3"));
+        assert_eq!(root.children.len(), 1);
+        let n = root.child_named("n").unwrap();
+        let names: Vec<&str> = n.props.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(names, ["x", "y", "z"]);
+        assert_eq!(n.u32("x"), Some(3));
+    }
+
+    #[test]
+    fn node_property_and_block_counts_are_capped() {
+        let many_blocks = "/ { a; };\n".repeat(MAX_BLOCKS + 1);
+        let err = parse(&many_blocks).unwrap_err().to_string();
+        assert!(err.contains("too many top-level blocks"), "{err}");
+
+        let mut many_nodes = String::from("/ { ");
+        for i in 0..=MAX_NODES {
+            many_nodes.push_str(&format!("n{i:x}{{}};"));
+        }
+        many_nodes.push_str("};");
+        let err = parse(&many_nodes).unwrap_err().to_string();
+        assert!(err.contains("too many nodes"), "{err}");
     }
 }

@@ -14,6 +14,11 @@ const FDT_PROP: u32 = 3;
 const FDT_NOP: u32 = 4;
 const FDT_END: u32 = 9;
 const MAX_DEPTH: usize = 64;
+/// Nodes and properties accepted in one tree (binary or source). A node costs twelve
+/// bytes of input but an order of magnitude more memory, and real device trees have a
+/// few thousand nodes.
+pub const MAX_NODES: usize = 200_000;
+pub const MAX_PROPS: usize = 1_000_000;
 
 /// A device tree node with its properties (in file order) and children.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -192,6 +197,7 @@ pub fn parse(data: &[u8]) -> Result<Node> {
     let mut pos = off_struct;
     let mut stack: Vec<Node> = Vec::new();
     let mut root: Option<Node> = None;
+    let (mut nodes, mut props) = (0usize, 0usize);
 
     loop {
         let tok = be32(data, pos)?;
@@ -213,6 +219,10 @@ pub fn parse(data: &[u8]) -> Result<Node> {
                 if root.is_some() {
                     bail!("multiple root nodes");
                 }
+                nodes += 1;
+                if nodes > MAX_NODES {
+                    bail!("FDT has too many nodes (limit {MAX_NODES})");
+                }
                 stack.push(Node::new(name));
             }
             FDT_END_NODE => {
@@ -223,6 +233,10 @@ pub fn parse(data: &[u8]) -> Result<Node> {
                 }
             }
             FDT_PROP => {
+                props += 1;
+                if props > MAX_PROPS {
+                    bail!("FDT has too many properties (limit {MAX_PROPS})");
+                }
                 let len = be32(data, pos)? as usize;
                 let nameoff = be32(data, pos + 4)? as usize;
                 pos += 8;

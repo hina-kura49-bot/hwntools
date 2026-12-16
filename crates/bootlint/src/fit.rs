@@ -6,6 +6,7 @@ use crate::{Analysis, dtb, kconfig};
 use md5::Md5;
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha384, Sha512};
+use std::collections::HashSet;
 
 /// Configuration properties that reference images.
 const IMAGE_REF_PROPS: &[&str] = &[
@@ -174,8 +175,8 @@ pub fn analyze(root: &Node) -> Analysis {
                     )
                     .evidence(format!(
                         "stored {} computed {}",
-                        hex(stored),
-                        hex(&calc)
+                        hex_prefix(stored, MAX_HEX_BYTES),
+                        hex_prefix(&calc, MAX_HEX_BYTES)
                     )),
                 );
             }
@@ -226,6 +227,8 @@ pub fn analyze(root: &Node) -> Analysis {
         _ => {}
     }
 
+    // Looked up once per reference: configurations can name every image many times.
+    let image_names: HashSet<&str> = images.children.iter().map(|c| c.name.as_str()).collect();
     let mut signed_confs = Vec::new();
     let mut unsigned_confs = Vec::new();
     for conf in &configs.children {
@@ -239,7 +242,7 @@ pub fn analyze(root: &Node) -> Analysis {
                 if name.is_empty() {
                     continue;
                 }
-                if images.child_named(&name).is_none() {
+                if !image_names.contains(name.as_str()) {
                     a.findings.push(Finding::new(
                         "BL-FIT-008",
                         path.as_str(),
@@ -366,9 +369,13 @@ fn check_signature(a: &mut Analysis, s: &Node, path: &str) {
 
 fn check_coverage(a: &mut Analysis, s: &Node, path: &str, refs: &[(String, String)]) {
     if let Some(hashed) = s.strs("hashed-nodes") {
+        let hashed: HashSet<&str> = hashed
+            .iter()
+            .filter_map(|h| h.strip_prefix("/images/"))
+            .collect();
         let missing: Vec<String> = refs
             .iter()
-            .filter(|(_, name)| !hashed.iter().any(|h| h == &format!("/images/{name}")))
+            .filter(|(_, name)| !hashed.contains(name.as_str()))
             .map(|(p, n)| format!("{p}={n}"))
             .collect();
         if !missing.is_empty() {
@@ -390,9 +397,10 @@ fn check_coverage(a: &mut Analysis, s: &Node, path: &str, refs: &[(String, Strin
             true,
         ),
     };
+    let list: HashSet<&str> = list.iter().map(String::as_str).collect();
     let missing: Vec<String> = refs
         .iter()
-        .filter(|(p, _)| !list.contains(p))
+        .filter(|(p, _)| !list.contains(p.as_str()))
         .map(|(p, n)| format!("{p}={n}"))
         .collect();
     if !missing.is_empty() {
@@ -424,8 +432,17 @@ fn prefix_into(a: &mut Analysis, nested: Analysis, path: &str) {
     }
 }
 
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
+/// Bytes of a stored or computed digest shown in evidence. The longest supported digest
+/// is 64 bytes; a stored `value` can be as large as the file.
+const MAX_HEX_BYTES: usize = 64;
+
+/// Hex of the first `max` bytes, with the total length when the value is longer.
+fn hex_prefix(b: &[u8], max: usize) -> String {
+    let mut s: String = b.iter().take(max).map(|x| format!("{x:02x}")).collect();
+    if b.len() > max {
+        s.push_str(&format!("...({} bytes)", b.len()));
+    }
+    s
 }
 
 #[cfg(test)]
@@ -676,5 +693,47 @@ mod tests {
         assert_eq!(sig_algo_issue("sha256,rsa2048").unwrap().0, Severity::Low);
         assert_eq!(sig_algo_issue("sha1,rsa4096").unwrap().0, Severity::Medium);
         assert_eq!(sig_algo_issue("sha256,rsa1024").unwrap().0, Severity::High);
+    }
+
+    #[test]
+    fn long_stored_values_are_not_hex_dumped_in_full() {
+        assert_eq!(hex_prefix(&[0xab, 0x01], 64), "ab01");
+        let big = vec![0x5a; 1 << 20];
+        assert_eq!(hex_prefix(&big, 4), "5a5a5a5a...(1048576 bytes)");
+    }
+
+    #[test]
+    fn missing_image_references_and_coverage_use_exact_names() {
+        let root = Node::new("/")
+            .child(Node::new("images").child(Node::new("kernel").prop("data", vec![1])))
+            .child(
+                Node::new("configurations")
+                    .prop_str("default", "conf-1")
+                    .child(
+                        Node::new("conf-1")
+                            .prop_str("kernel", "kernel")
+                            .prop_strs("loadables", &["kernel", "gone"])
+                            .child(
+                                Node::new("signature-1")
+                                    .prop_str("algo", "sha256,rsa4096")
+                                    .prop("value", vec![1])
+                                    .prop_strs("hashed-nodes", &["/", "/images/kernel"]),
+                            ),
+                    ),
+            );
+        let a = analyze(&root);
+        let msgs: Vec<&str> = a
+            .findings
+            .iter()
+            .filter(|f| f.rule_id == "BL-FIT-008")
+            .map(|f| f.message.as_str())
+            .collect();
+        assert_eq!(msgs, ["loadables references missing image 'gone'."]);
+        let cov = a
+            .findings
+            .iter()
+            .find(|f| f.rule_id == "BL-FIT-005")
+            .unwrap();
+        assert_eq!(cov.evidence.as_deref(), Some("loadables=gone"));
     }
 }

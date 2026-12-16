@@ -4,6 +4,7 @@ use crate::cmdline;
 use crate::finding::{Finding, Severity};
 use anyhow::{Result, bail};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound;
 
 /// Common environment sizes (CONFIG_ENV_SIZE) tried during auto-detection.
 pub const COMMON_SIZES: &[usize] = &[
@@ -392,16 +393,24 @@ pub fn commands(script: &str) -> Vec<Vec<String>> {
             .split_whitespace()
             .map(|w| unquote(w).to_string())
             .collect();
-        while let Some(first) = words.first() {
-            if matches!(
-                first.as_str(),
-                "if" | "then" | "else" | "elif" | "do" | "while" | "until" | "!" | "fi" | "done"
-            ) {
-                words.remove(0);
-            } else {
-                break;
-            }
-        }
+        let keywords = words
+            .iter()
+            .take_while(|w| {
+                matches!(
+                    w.as_str(),
+                    "if" | "then"
+                        | "else"
+                        | "elif"
+                        | "do"
+                        | "while"
+                        | "until"
+                        | "!"
+                        | "fi"
+                        | "done"
+                )
+            })
+            .count();
+        words.drain(..keywords);
         if words.first().is_some_and(|w| w == "for") || words.is_empty() {
             continue;
         }
@@ -460,19 +469,29 @@ pub fn reachable(vars: &BTreeMap<String, String>) -> Option<BTreeSet<String>> {
         .filter(|r| vars.contains_key(**r))
         .map(|r| r.to_string())
         .collect();
+    // Variables not queued yet. A name leaves this set when it is queued, so every
+    // variable is queued once however often (or by however many prefixes) it is named.
+    let mut pending: BTreeSet<&str> = vars.keys().map(String::as_str).collect();
     while let Some(name) = work.pop() {
         if !seen.insert(name.clone()) {
             continue;
         }
+        pending.remove(name.as_str());
         let Some(value) = vars.get(&name) else {
             continue;
         };
         for r in references(value) {
             if let Some(prefix) = r.strip_suffix('*') {
-                for k in vars.keys().filter(|k| k.starts_with(prefix)) {
-                    work.push(k.clone());
+                let hits: Vec<&str> = pending
+                    .range::<str, _>((Bound::Included(prefix), Bound::Unbounded))
+                    .take_while(|k| k.starts_with(prefix))
+                    .copied()
+                    .collect();
+                for k in hits {
+                    pending.remove(k);
+                    work.push(k.to_string());
                 }
-            } else if vars.contains_key(&r) {
+            } else if pending.remove(r.as_str()) {
                 work.push(r);
             }
         }
@@ -1171,5 +1190,20 @@ verify=n
         let (_, notes) =
             analyze_with_notes(&parse_text("bootdelay=3\nbootcmd=run a\na=bootm ${x}\n"));
         assert!(notes.is_empty());
+    }
+
+    #[test]
+    fn reachability_follows_run_prefixes_and_repeated_references() {
+        let mut text = String::from("bootcmd=run boot_$target boot_$target; run z z z\n");
+        text.push_str("boot_a=run leaf\nboot_b=echo\nleaf=echo\nz=echo $leaf2\nleaf2=x\nother=1\n");
+        let r = reachable(&parse_text(&text).vars).unwrap();
+        let got: Vec<&str> = r.iter().map(String::as_str).collect();
+        assert_eq!(got, ["boot_a", "boot_b", "bootcmd", "leaf", "leaf2", "z"]);
+    }
+
+    #[test]
+    fn leading_hush_keywords_are_dropped() {
+        let c = commands("if if then ! bootz 0; while do done; for x in a; fi; echo hi");
+        assert_eq!(c, vec![vec!["bootz", "0"], vec!["echo", "hi"]]);
     }
 }
