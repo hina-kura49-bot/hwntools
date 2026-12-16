@@ -209,6 +209,7 @@ def test_total_decompressed_bytes_are_budgeted(tmp_path: Path) -> None:
     assert not res.warnings
 
 
+@posix_only
 def test_builtin_extractor_has_a_deadline(tmp_path: Path) -> None:
     from hwntools.firmware._fallback import Limits
 
@@ -660,6 +661,7 @@ def test_openocd_reply_size_is_capped() -> None:
         srv.close()
 
 
+@posix_only
 def test_read_file_does_not_trust_the_reported_size() -> None:
     from hwntools import HwnError, LinuxShell
     from hwntools.linux_shell import CommandResult
