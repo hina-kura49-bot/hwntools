@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Iterator
 from pathlib import Path
@@ -186,9 +187,15 @@ def test_md_and_dump_in_memory(ub: UBoot) -> None:
         ub.dump(BASE, 10, chunk=0)
 
 
+def _partial(out: Path, data: bytes, addr: int, size: int) -> None:
+    """What an interrupted dump leaves behind: the data so far and the job record."""
+    out.write_bytes(data)
+    Path(f"{out}.hwn-dump.json").write_text(json.dumps({"addr": addr, "size": size}))
+
+
 def test_dump_resume(tmp_path: Path, ub: UBoot) -> None:
     out = tmp_path / "dump.bin"
-    out.write_bytes(MEM[:0x500])
+    _partial(out, MEM[:0x500], BASE, 0x1000)
     dev: FakeUBoot = ub.tube.device  # type: ignore[attr-defined]
     before = dev.md_calls
     data = ub.dump(BASE, 0x1000, out=out, chunk=0x400)
@@ -199,9 +206,40 @@ def test_dump_resume(tmp_path: Path, ub: UBoot) -> None:
     # no-resume truncates; too-large file refuses to resume
     ub.dump(BASE, 0x20, out=out, resume=False)
     assert out.read_bytes() == MEM[:0x20]
-    out.write_bytes(bytes(0x100))
+    _partial(out, bytes(0x100), BASE, 0x10)
     with pytest.raises(HwnError, match="larger"):
         ub.dump(BASE, 0x10, out=out)
+
+
+def test_dump_does_not_resume_another_job(tmp_path: Path, ub: UBoot) -> None:
+    """#50: a file from another address must not be continued into a mix of two dumps."""
+    out = tmp_path / "d.bin"
+    sidecar = Path(f"{out}.hwn-dump.json")
+    assert ub.dump(BASE, 0x200, out=out) == MEM[:0x200]
+    assert not sidecar.exists()  # removed once the dump is complete
+    with pytest.raises(HwnError, match="no record of what was dumped"):
+        ub.dump(BASE + 0x800, 0x400, out=out)  # a complete dump of another region
+    assert out.read_bytes() == MEM[:0x200]  # left alone
+    assert ub.dump(BASE + 0x800, 0x400, out=out, resume=False) == MEM[0x800:0xC00]
+
+    _partial(out, MEM[:0x100], BASE, 0x400)  # an interrupted dump of BASE
+    with pytest.raises(HwnError, match=r"0x80000000.*not 0x80000800.*resume=False"):
+        ub.dump(BASE + 0x800, 0x400, out=out)
+    assert out.read_bytes() == MEM[:0x100]
+    # the same address with a larger size continues the same data
+    assert ub.dump(BASE, 0x800, out=out) == MEM[:0x800]
+    assert not sidecar.exists()
+
+
+def test_dump_leaves_the_job_record_when_interrupted(tmp_path: Path, ub: UBoot) -> None:
+    out = tmp_path / "d.bin"
+    dev: FakeUBoot = ub.tube.device  # type: ignore[attr-defined]
+    dev.corrupt_md_every = 1  # every md.b reply is corrupted from now on
+    with pytest.raises(HwnError):
+        ub.dump(BASE, 0x400, out=out, chunk=0x100, retries=0)
+    record = json.loads(Path(f"{out}.hwn-dump.json").read_text())
+    assert record["addr"] == BASE
+    assert record["size"] == 0x400
 
 
 def test_dump_retries_corrupted_chunks(ub: UBoot) -> None:

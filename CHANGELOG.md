@@ -75,6 +75,11 @@ connected devices as hostile input.
   without output says so (and where the log is) instead of ending in an empty error. A Docker
   run that wrote no report is no longer taken for a success because native unblob left one
   (#24).
+- `UBoot.dump()` / `hwn uboot dump` no longer resume into a file from another dump, which
+  silently mixed two regions. A record of the job (`<out>.hwn-dump.json`: address and size)
+  sits next to the file while the dump runs and is removed when it completes; a file whose
+  record shows another address, or that has no record (a finished dump, a file from
+  elsewhere), is refused with a message pointing at `resume=False` / `--no-resume` (#50).
 
 ## [0.4.0] - 2026-12-07
 

@@ -90,6 +90,11 @@ True
   console raised `EOFError`.
 - The second run used the **same call with the same file name**. hwntools saw 12288 bytes
   on disk and asked only for the rest. The final file matches the clean dump from before.
+- While the dump runs, `flash2.bin.hwn-dump.json` next to it records the address and size,
+  and it is deleted when the dump is complete. A dump only resumes a file whose record
+  shows the same address, so a `flash2.bin` left over from another dump is refused instead
+  of being continued into a mix of the two. That is also why both scripts pass
+  `resume=False` to their first dump: you can run them again.
 - Pass `resume=False` to start over, and remember that resuming only makes sense if the
   RAM still holds the same data: after a power cycle, redo the `sf read` first, as
   `connect()` does here.
