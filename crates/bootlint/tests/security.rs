@@ -194,3 +194,45 @@ fn fdt_node_count_is_capped() {
     let err = bootlint::fdt::parse(&blob).unwrap_err().to_string();
     assert!(err.contains("too many nodes"), "{err}");
 }
+
+#[test]
+fn human_report_escapes_control_characters() {
+    let dir = TempDir::new("esc");
+    let env = dir.write(
+        "esc.env",
+        b"bootdelay=3\nbootcmd=echo \x1b]0;TITLE\x07\x1b[2J\x1b[1;31mFAKE; bootz 0\n",
+    );
+    let out = bin()
+        .arg(&env)
+        .args(["--no-color", "--type", "env"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(!text.contains('\x1b') && !text.contains('\x07'), "{text:?}");
+    assert!(text.contains("echo \\x1b]0;TITLE\\x07\\x1b[2J"), "{text}");
+
+    let dtb = bootlint::fdt::write(
+        &bootlint::fdt::Node::new("/")
+            .prop_str("model", "Board\x1b[2J\n  CRITICAL forged line")
+            .prop_str("compatible", "x,y")
+            .child(
+                bootlint::fdt::Node::new("serial\x1b[31m@0\u{9b}")
+                    .prop_str("compatible", "ns16550a")
+                    .prop_str("status", "okay"),
+            ),
+    );
+    let p = dir.write("esc.dtb", &dtb);
+    let out = bin().arg(&p).arg("--no-color").output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        !text.contains('\x1b') && !text.contains('\u{9b}'),
+        "{text:?}"
+    );
+    assert!(text.contains("model: Board\\x1b[2J\\x0a  CRITICAL forged line"));
+    assert!(text.contains("/serial\\x1b[31m@0\\x9b"), "{text}");
+
+    // Machine-readable output keeps the original bytes (JSON-escaped by the serializer).
+    let out = bin().arg(&p).arg("--json").output().unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(v["files"][0]["details"].to_string().contains("\\u001b[2J"));
+}

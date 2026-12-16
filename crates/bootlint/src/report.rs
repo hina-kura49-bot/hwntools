@@ -53,20 +53,41 @@ fn paint(s: &str, sev: Severity, color: bool) -> String {
     format!("\x1b[{code}m{s}\x1b[0m")
 }
 
+/// Render a string taken from the audited input for a terminal or log: C0 controls (ESC,
+/// newline, tab...), DEL and C1 controls become `\\xNN`, so that device tree strings,
+/// environment values and file names can neither drive the terminal nor forge report
+/// lines. Everything else is kept.
+pub fn escape_control(s: &str) -> std::borrow::Cow<'_, str> {
+    let is_control = |c: char| c < '\u{20}' || ('\u{7f}'..='\u{9f}').contains(&c);
+    if !s.chars().any(is_control) {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        if is_control(c) {
+            let _ = write!(out, "\\x{:02x}", c as u32);
+        } else {
+            out.push(c);
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 /// Render the human-readable report.
 pub fn human(files: &[FileReport], color: bool, show_details: bool) -> String {
+    use escape_control as esc;
     let mut out = String::new();
     for f in files {
         let kind = f.kind.as_deref().unwrap_or("?");
-        let _ = writeln!(out, "== {} [{kind}]", f.path);
+        let _ = writeln!(out, "== {} [{}]", esc(&f.path), esc(kind));
         if let Some(e) = &f.error {
-            let _ = writeln!(out, "  error: {e}");
+            let _ = writeln!(out, "  error: {}", esc(e));
             out.push('\n');
             continue;
         }
         if show_details && !f.details.is_empty() {
             for d in &f.details {
-                let _ = writeln!(out, "  | {d}");
+                let _ = writeln!(out, "  | {}", esc(d));
             }
         }
         if f.findings.is_empty() {
@@ -80,13 +101,13 @@ pub fn human(files: &[FileReport], color: bool, show_details: bool) -> String {
                 out,
                 "  {} {} {} @ {}",
                 paint(&tag, x.severity, color),
-                x.rule_id,
-                x.title,
-                x.location
+                esc(&x.rule_id),
+                esc(&x.title),
+                esc(&x.location)
             );
-            let _ = writeln!(out, "           {}", x.message);
+            let _ = writeln!(out, "           {}", esc(&x.message));
             if let Some(e) = &x.evidence {
-                let _ = writeln!(out, "           evidence: {e}");
+                let _ = writeln!(out, "           evidence: {}", esc(e));
             }
         }
         out.push('\n');
@@ -279,5 +300,47 @@ mod tests {
         let idx = r0["ruleIndex"].as_u64().unwrap() as usize;
         assert_eq!(run["tool"]["driver"]["rules"][idx]["id"], "BL-ENV-001");
         assert_eq!(run["invocations"][0]["executionSuccessful"], false);
+    }
+
+    #[test]
+    fn human_report_escapes_control_characters() {
+        assert_eq!(escape_control("plain é / text"), "plain é / text");
+        assert_eq!(
+            escape_control("a\x1b[2J\nb\tc\x7f\u{9b}d\0"),
+            "a\\x1b[2J\\x0ab\\x09c\\x7f\\x9bd\\x00"
+        );
+        let mut f = Finding::new("BL-DTB-005", "/serial\x1b[31m@0", "msg\nFAKE");
+        f = f.evidence("ev\u{9b}");
+        let files = vec![
+            FileReport {
+                path: "dir/a\nb.dtb".into(),
+                kind: Some("dtb".into()),
+                findings: vec![f],
+                details: vec!["model: X\x1b]0;t\x07".into()],
+                score: None,
+                error: None,
+            },
+            FileReport {
+                path: "bad".into(),
+                kind: None,
+                findings: Vec::new(),
+                details: Vec::new(),
+                score: None,
+                error: Some("oops\r\x1b[2K".into()),
+            },
+        ];
+        let text = human(&files, false, true);
+        assert!(!text.contains(['\x1b', '\x07', '\r', '\u{9b}']), "{text:?}");
+        assert!(text.contains("== dir/a\\x0ab.dtb [dtb]"));
+        assert!(text.contains("  | model: X\\x1b]0;t\\x07"));
+        assert!(text.contains("@ /serial\\x1b[31m@0"));
+        assert!(text.contains("           msg\\x0aFAKE"));
+        assert!(text.contains("evidence: ev\\x9b"));
+        assert!(text.contains("  error: oops\\x0d\\x1b[2K"));
+        // Machine-readable output keeps the original strings.
+        assert_eq!(
+            json(&files)["files"][0]["findings"][0]["message"],
+            "msg\nFAKE"
+        );
     }
 }
