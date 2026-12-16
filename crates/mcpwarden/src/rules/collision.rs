@@ -26,13 +26,21 @@ pub fn check(servers: &[&Server], out: &mut Vec<Finding>) {
         }
     }
     for entries in by_norm.values() {
-        for (i, (server, tool)) in entries.iter().enumerate() {
+        // The first entry, and the first entry of a different server than that one. Every
+        // other lookup reduces to these two, which keeps a long list of same-named tools
+        // linear instead of comparing each tool with all the others.
+        let Some((first_server, _)) = entries.first() else {
+            continue;
+        };
+        let first_foreign = entries.iter().find(|(s, _)| s.name != first_server.name);
+        for (server, tool) in entries {
             // Report each tool once against the first other server it collides with.
-            let other = entries
-                .iter()
-                .enumerate()
-                .find(|(j, (s, _))| *j != i && s.name != server.name);
-            let Some((_, (other_server, other_tool))) = other else {
+            let other = if server.name == first_server.name {
+                first_foreign
+            } else {
+                entries.first()
+            };
+            let Some((other_server, other_tool)) = other else {
                 continue;
             };
             let (severity, msg) = if other_tool.name == tool.name {
