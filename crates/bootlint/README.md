@@ -288,6 +288,28 @@ does not prove a device is exploitable or secure. Things to keep in mind:
   It does not search a whole flash image for environments; use
   `--env-offset` (for example after locating `bootcmd=` with `strings -t x`).
 
+## Untrusted input
+
+Inputs come from devices that are not trusted, so they are treated as hostile:
+
+- Only regular files are read. A directory scan classifies entries without following
+  symlinks and skips FIFOs, sockets and device nodes; a file is checked again on the
+  opened handle (regular file, same size and inode, at most 512 MiB). The instant
+  between the check and `open` remains: do not scan a directory that somebody else can
+  modify concurrently. A path named on the command line may be a symlink to a regular
+  file, but not a FIFO or device (`bootlint <(cmd)` no longer works; use a file).
+- Variable expansion is bounded: one value expands to at most 64 KiB with at most 4096
+  substitutions, one environment to 16 MiB in total. Truncation is listed in the file's
+  details and the checks run on the truncated text.
+- A device tree (binary or source) may have at most 200000 nodes and 1000000
+  properties, a source file at most 4096 top-level blocks; larger inputs are an error.
+- In the human report, control characters from the input (ESC, newlines, C1 controls)
+  are printed as `\xNN`. JSON and SARIF keep the original strings, escaped by the
+  serializer.
+- Evidence and details never contain a full credential: URL userinfo, `-u user:pass`,
+  `--password ...` and `*pass*/psk/key/token/secret=value` parameters are replaced with
+  `***`.
+
 ## Development
 
 ```sh

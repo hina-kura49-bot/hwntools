@@ -14,6 +14,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   x86_64 by the new `release` workflow, which publishes them to PyPI with Trusted
   Publishing when a `v*` tag is pushed.
 
+### Security
+
+Hardening against hostile inputs (files from an untrusted device):
+
+- Variable expansion is bounded (64 KiB and 4096 substitutions per value, 16 MiB per
+  environment). A 1.7 KiB environment with nested references used more than 6 GB of
+  memory. Truncation is reported in the details.
+- A directory scan no longer opens FIFOs, sockets or device nodes (a FIFO blocked the
+  audit forever), and files are checked on the opened handle before they are read.
+- The DTS parser, the hush command splitter, reachability analysis and FIT reference
+  checks are linear; inputs of 1-3 MiB took up to a minute. Device trees are limited to
+  200000 nodes, 1000000 properties and 4096 top-level source blocks.
+- The human report prints control characters from the input as `\xNN` (terminal escape
+  injection, forged report lines).
+- Evidence and details no longer contain full credentials (URL userinfo,
+  `-u user:pass`, `--password`, `*pass*/psk/key/token/secret=` values).
+- `--env-size` / `--env-offset` values that overflow are rejected, and BL-FIT-010
+  evidence shows at most the first 64 bytes of a stored hash value.
+
+### Changed
+
+- A FIFO or device named on the command line is rejected with "not a regular file".
+
 ## [0.1.0] - 2026-12-03
 
 ### Added
