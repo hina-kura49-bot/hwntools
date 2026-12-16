@@ -15,6 +15,7 @@ Example::
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import time
@@ -357,6 +358,13 @@ class UBoot:
         partial dump and *resume* is true, reading continues where it stopped. Each chunk is
         retried up to *retries* times on parse errors or timeouts. Returns the full data.
 
+        While a dump to *out* runs, a small record of the job (``<out>.hwn-dump.json``: the
+        address and size) sits next to it and is removed when the dump completes. A dump is
+        only resumed from a file whose record shows the same address; a file from another
+        address, or one without a record (a finished dump, or a file from elsewhere), is
+        refused with :class:`HwnError` instead of being continued into a mix of two dumps.
+        Pass ``resume=False`` (``--no-resume``) to start over.
+
         If the tube was opened with ``reconnect=True`` and the adapter drops off the bus, the
         dump waits for it to come back, resynchronises with the prompt and carries on from the
         last complete chunk. If the port does not come back, the partial file stays on disk
@@ -365,14 +373,14 @@ class UBoot:
         if size < 0 or chunk <= 0:
             raise ValueError("size must be >= 0 and chunk > 0")
         path = Path(out) if out is not None else None
+        record = Path(f"{path}{_DUMP_RECORD}") if path is not None else None
         buf = bytearray()
-        if path is not None and path.exists():
-            if resume:
+        if path is not None and record is not None:
+            if path.exists() and resume:
                 existing = path.read_bytes()
-                if len(existing) > size:
-                    raise HwnError(f"{path} is larger than the requested dump; refusing to resume")
-                buf += existing
                 if existing:
+                    _check_resume(path, record, existing, addr, size)
+                    buf += existing
                     log.info(
                         "Resuming dump at offset %#x (%d bytes on disk)",
                         len(existing),
@@ -380,6 +388,7 @@ class UBoot:
                     )
             else:
                 path.write_bytes(b"")
+            record.write_text(json.dumps({"addr": addr, "size": size, "chunk": chunk}) + "\n")
         fh = path.open("ab") if path is not None else None
         try:
             with log.progress(f"Dumping {size:#x} bytes from {addr:#x}") as p:
@@ -415,6 +424,8 @@ class UBoot:
         finally:
             if fh is not None:
                 fh.close()
+        if record is not None:
+            record.unlink(missing_ok=True)  # complete: nothing left to resume
         return bytes(buf)
 
     #: Give up on a chunk after this many reconnects in a row without progress.
@@ -453,3 +464,30 @@ class UBoot:
         except ReconnectedError:
             # Lost again while resynchronising: the next md() call starts over.
             self._at_prompt = False
+
+
+#: Suffix of the job record :meth:`UBoot.dump` keeps next to its output file while it runs.
+_DUMP_RECORD = ".hwn-dump.json"
+
+
+def _check_resume(path: Path, record: Path, existing: bytes, addr: int, size: int) -> None:
+    """Refuse to resume *path* unless its job record shows the same dump (see ``dump()``)."""
+    redo = "use resume=False / --no-resume to start over, or pick another file"
+    try:
+        job = json.loads(record.read_text())
+        old_addr = int(job["addr"])
+        old_size = int(job["size"])
+    except FileNotFoundError:
+        raise HwnError(
+            f"{path} exists ({len(existing)} bytes) but there is no record of what was dumped "
+            f"into it ({record.name} is missing): it may be a finished dump or come from "
+            f"elsewhere; {redo}"
+        ) from None
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise HwnError(f"cannot read {record}: {exc}; {redo}") from None
+    if old_addr != addr:
+        raise HwnError(
+            f"{path} was dumped from {old_addr:#x} (size {old_size:#x}), not {addr:#x}; {redo}"
+        )
+    if len(existing) > size:
+        raise HwnError(f"{path} is larger than the requested dump; refusing to resume ({redo})")

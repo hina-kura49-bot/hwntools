@@ -92,7 +92,8 @@ $ hwn ports --usb --json
 ## hwn uboot dump
 
 Dump memory with `md.b` into a file. Rerun the same command after an interruption and it
-resumes where the file ends (unless `--no-resume`). It only reads memory, so copy flash to RAM
+resumes where the file ends (unless `--no-resume`); a file left by a dump of another address,
+or a finished dump, is refused rather than continued. It only reads memory, so copy flash to RAM
 first (`sf probe; sf read ...`); see the [U-Boot guide](uboot.md#dump-memory-and-flash).
 
 ```console

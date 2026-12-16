@@ -85,6 +85,11 @@ connected devices as hostile input.
 - Built-in extractor: ZIP archives (at offset 0 or embedded) are extracted with the same path
   and size checks as tar and cpio; encrypted members and symlinks are reported, not
   extracted, and nothing inside the archive is carved again (#43).
+- `UBoot.dump()` / `hwn uboot dump` no longer resume into a file from another dump, which
+  silently mixed two regions. A record of the job (`<out>.hwn-dump.json`: address and size)
+  sits next to the file while the dump runs and is removed when it completes; a file whose
+  record shows another address, or that has no record (a finished dump, a file from
+  elsewhere), is refused with a message pointing at `resume=False` / `--no-resume` (#50).
 
 ## [0.4.0] - 2026-12-07
 
