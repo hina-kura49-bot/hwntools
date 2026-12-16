@@ -295,7 +295,7 @@ with PtyBridge(FakeUBoot(memory=open("flash.bin", "rb").read())) as bridge:
 
 1. **native `unblob`** if it is on `PATH`. If it reports missing extractors or failed chunks
    for filesystem formats (for example SquashFS without `sasquatch` on macOS), the Docker
-   image is tried next.
+   image is tried next; the native result is kept if that fails.
 2. **`unblob` in Docker** (`ghcr.io/onekey-sec/unblob:latest`, never pulled automatically):
    `docker run --rm --network none --mount type=bind,source=<private copy>,target=/data/input,readonly
    --mount type=bind,source=<outdir>,target=/data/output ...`.

@@ -3,8 +3,9 @@
 Backend order for ``backend="auto"``:
 
 1. native ``unblob`` (if on PATH). If it reports missing extractors or failed chunks for
-   filesystem formats (typically SquashFS without ``sasquatch`` on macOS), the Docker
-   image is tried next.
+   filesystem formats (typically SquashFS without ``sasquatch`` on macOS) and the Docker
+   image is present, unblob is run again in Docker. The native result is kept and used
+   again if the Docker run fails.
 2. ``unblob`` in Docker (``ghcr.io/onekey-sec/unblob``), run with ``--network none``. The
    container sees a private directory holding only the image (read-only) and the output
    directory (writable), nothing else of the host.
@@ -12,6 +13,9 @@ Backend order for ``backend="auto"``:
 4. The built-in pure-Python fallback (:mod:`hwntools.firmware._fallback`).
 
 Set ``HWNTOOLS_UNBLOB_DOCKER=1`` (or ``backend="docker"``) to go to Docker first.
+
+With ``backend="auto"`` a backend that fails is reported as a warning and the next one is
+tried; with an explicit backend the error is raised.
 """
 
 from __future__ import annotations
@@ -162,6 +166,52 @@ def _is_env_bin(head: bytes) -> bool:
     return (b"bootcmd=" in body[:4096] or b"bootargs=" in body[:4096]) and b"\x00" in body[:4096]
 
 
+_EXEC_DIRS = ("bin", "sbin", "usr/bin", "usr/sbin")
+_ROOT_FILES = ("etc/passwd", "etc/shadow", "etc/inittab", "etc/fstab")
+
+
+def _entry(path: Path, rel: str, want_dir: bool) -> bool:
+    """True if *rel* exists under *path* as a directory (or a file), or as a symlink.
+
+    Symlinks are never followed: an absolute link such as ``bin -> /usr/bin`` points into
+    the image, and following it on the host would look at the analyst's own ``/usr/bin``.
+    Parent components are checked the same way.
+    """
+    cur = path
+    for part in rel.split("/"):
+        cur = cur / part
+        if cur.is_symlink():
+            return True
+        if not cur.exists():
+            return False
+    return cur.is_dir() if want_dir else cur.is_file()
+
+
+def _looks_like_root(path: Path) -> bool:
+    """Score *path* as a root filesystem (``/etc/passwd``, ``bin``/``sbin`` or their
+    ``usr/`` versions, ``lib*``, ``init``), so that minimal initramfs and usr-merged roots
+    count too. ``etc/``, an ``init`` file or an extractor's ``*-root`` name is required,
+    so that ``usr/`` itself (``bin`` + ``lib``) is not taken for a root."""
+    has_etc = _entry(path, "etc", want_dir=True)
+    has_init = any(_entry(path, n, want_dir=False) for n in ("init", "linuxrc"))
+    extractor_root = path.name.endswith("-root")
+    if not (has_etc or has_init or extractor_root):
+        return False
+    score = int(has_etc) + int(has_init)
+    if any(_entry(path, f, want_dir=False) for f in _ROOT_FILES):
+        score += 2
+    if any(_entry(path, d, want_dir=True) for d in _EXEC_DIRS):
+        score += 2
+    try:
+        if any(c.name.startswith("lib") for c in path.iterdir()):
+            score += 1
+    except OSError:
+        pass
+    if extractor_root:
+        score += 1
+    return score >= 3
+
+
 def classify_tree(outdir: Path) -> dict[str, list[Path]]:
     """Find root filesystems, kernels, DTBs, U-Boot env candidates and kernel configs."""
     out: dict[str, list[Path]] = {
@@ -171,10 +221,7 @@ def classify_tree(outdir: Path) -> dict[str, list[Path]]:
         if path.is_symlink():
             continue
         if path.is_dir():
-            is_root = (path / "etc").is_dir() and (
-                (path / "bin").is_dir() or (path / "sbin").is_dir()
-            )
-            if is_root and not any(r in path.parents for r in out["rootfs"]):
+            if _looks_like_root(path) and not any(r in path.parents for r in out["rootfs"]):
                 out["rootfs"].append(path)
             continue
         if not path.is_file():
@@ -286,6 +333,42 @@ def _clear(outdir: Path) -> None:
             child.unlink()
 
 
+def _failure(what: str, proc: subprocess.CompletedProcess[str], log_path: Path | None) -> str:
+    """``"<what> failed (<code>): <last output>"``, never with an empty reason."""
+    detail = (proc.stderr.strip() or proc.stdout.strip())[-300:]
+    if not detail:
+        detail = "no output"
+        if log_path is not None and log_path.is_file():
+            detail += f"; see {log_path}"
+    return f"{what} failed ({proc.returncode}): {detail}"
+
+
+def _set_aside(outdir: Path) -> Path:
+    """Move everything in *outdir* (but hwntools' metadata) to ``.hwntools/kept`` and return it."""
+    kept = outdir / _META / "kept"
+    if kept.exists():
+        shutil.rmtree(kept)
+    kept.mkdir(parents=True)
+    for child in list(outdir.iterdir()):
+        if child.name != _META:
+            child.rename(kept / child.name)
+    return kept
+
+
+def _restore(kept: Path, outdir: Path) -> None:
+    """Undo :func:`_set_aside`: drop what is in *outdir* now and move the kept files back."""
+    for child in list(outdir.iterdir()):
+        if child.name == _META:
+            continue
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+    for child in list(kept.iterdir()):
+        child.rename(outdir / child.name)
+    kept.rmdir()
+
+
 def _run(argv: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
     log.debug("Running %s", " ".join(argv))
     return subprocess.run(
@@ -297,6 +380,7 @@ def _unblob_native(exe: str, image: Path, outdir: Path, timeout: float) -> tuple
     meta = outdir / _META
     meta.mkdir(exist_ok=True)
     report = meta / "unblob-report.json"
+    report.unlink(missing_ok=True)  # never read an earlier run's report as this one's
     proc = _run(
         [
             exe,
@@ -312,7 +396,7 @@ def _unblob_native(exe: str, image: Path, outdir: Path, timeout: float) -> tuple
     )
     data = _load_report(report)
     if proc.returncode not in (0, 1) or data is None:
-        raise HwnError(f"unblob failed ({proc.returncode}): {proc.stderr.strip()[-300:]}")
+        raise HwnError(_failure("unblob", proc, meta / "unblob.log"))
     return data, _unblob_problems(data)
 
 
@@ -335,6 +419,7 @@ def _unblob_docker(
         raise ToolNotFoundError("docker not found on PATH")
     meta = outdir / _META
     meta.mkdir(exist_ok=True)
+    (meta / "unblob-report.json").unlink(missing_ok=True)  # e.g. left by native unblob
     # The container only gets the image, not the directory it lies in: whatever else is in
     # ~/Downloads is none of an extractor's business while it parses hostile input.
     with tempfile.TemporaryDirectory(prefix="hwn-unblob-") as tmp:
@@ -364,13 +449,13 @@ def _unblob_docker(
             "--report",
             f"/data/output/{_META}/unblob-report.json",
             "--log",
-            "/tmp/unblob.log",
+            f"/data/output/{_META}/unblob.log",
             f"/data/input/{image.name}",
         ]
         proc = _run(argv, timeout)
     data = _load_report(meta / "unblob-report.json")
     if proc.returncode not in (0, 1) or data is None:
-        raise HwnError(f"unblob (docker) failed ({proc.returncode}): {proc.stderr.strip()[-300:]}")
+        raise HwnError(_failure("unblob (docker)", proc, meta / "unblob.log"))
     return data, _unblob_problems(data)
 
 
@@ -397,7 +482,7 @@ def _binwalk(exe: str, image: Path, outdir: Path, timeout: float) -> None:
             argv.insert(1, "--run-as=root")
     proc = _run(argv, timeout)
     if proc.returncode != 0:
-        raise HwnError(f"binwalk failed ({proc.returncode}): {(proc.stdout + proc.stderr)[-300:]}")
+        raise HwnError(_failure("binwalk", proc, None))
 
 
 _POSTSCAN_MAX = 64 * 1024 * 1024
@@ -480,6 +565,11 @@ def unpack(
     refused even with *force*, so a mistyped ``-o`` cannot wipe unrelated files.
     """
     src = Path(image).resolve()
+    if src.is_dir():
+        raise HwnError(
+            f"{src} is a directory, not a firmware image: to scan an extracted tree run "
+            "hwn fw analyze <dir> (or fwsift <dir>)"
+        )
     if not src.is_file():
         raise FileNotFoundError(src)
     dest = Path(outdir) if outdir is not None else src.with_name(src.name + ".extracted")
@@ -519,6 +609,9 @@ def unpack(
         raise ValueError(f"unknown backend {backend!r}")
     explicit = backend != "auto"
 
+    kept: Path | None = None  # a partial native unblob result, kept while Docker runs
+    kept_report: Any = None
+    kept_problems = ""
     for name in order:
         try:
             if name == "unblob":
@@ -529,22 +622,22 @@ def unpack(
                     continue
                 log.info("Unpacking %s with unblob", src.name)
                 report, problems = _unblob_native(exe, src, dest, t)
+                warnings += [f"unblob: {p}" for p in problems]
+                used = "unblob"
                 if (
                     problems
                     and not explicit
                     and "docker" in order[order.index(name) + 1 :]
                     and docker_available(docker_image)
                 ):
-                    warnings.append(
-                        "native unblob could not extract: "
-                        + "; ".join(problems)
-                        + " (retrying in Docker)"
+                    log.info(
+                        "native unblob could not extract %s; trying unblob in Docker",
+                        "; ".join(problems),
                     )
-                    _clear(dest)
+                    kept, kept_report = _set_aside(dest), report
+                    kept_problems = "; ".join(problems)
                     _mark(dest, src)
                     continue
-                warnings += [f"unblob: {p}" for p in problems]
-                used = "unblob"
             elif name == "docker":
                 if not docker_available(docker_image):
                     if explicit:
@@ -555,6 +648,14 @@ def unpack(
                     continue
                 log.info("Unpacking %s with unblob in Docker", src.name)
                 report, problems = _unblob_docker(src, dest, t, docker_image)
+                if kept is not None:
+                    # Docker did the job: its result replaces the partial native one.
+                    warnings = [w for w in warnings if not w.startswith("unblob: ")]
+                    warnings.append(
+                        f"native unblob could not extract: {kept_problems} (used unblob in Docker)"
+                    )
+                    shutil.rmtree(kept)
+                    kept = None
                 warnings += [f"unblob (docker): {p}" for p in problems]
                 used = "unblob-docker"
             elif name == "binwalk":
@@ -582,7 +683,24 @@ def unpack(
                 used = "python"
         except subprocess.TimeoutExpired as exc:
             raise HwnError(f"{name} timed out after {t:.0f}s") from exc
+        except HwnError as exc:
+            if explicit or isinstance(exc, ToolNotFoundError):
+                raise
+            # auto: say what went wrong and go on with the next backend
+            if kept is not None:
+                _restore(kept, dest)
+                kept, report = None, kept_report
+                warnings.append(f"{exc} (native unblob result kept)")
+                break
+            warnings.append(f"{exc} (trying the next backend)")
+            log.warning("%s; trying the next backend", exc)
+            _clear(dest)
+            _mark(dest, src)
+            continue
         break
+    if kept is not None:  # Docker was not reached; should not happen, but never lose data
+        _restore(kept, dest)
+        report = kept_report
 
     if used in ("unblob", "unblob-docker", "binwalk"):
         post_warnings, post_notes = _postscan(dest, limits or Limits(), t)

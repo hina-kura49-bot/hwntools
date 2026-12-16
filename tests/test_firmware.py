@@ -269,6 +269,43 @@ def test_unpack_refuses_bad_outdirs(tmp_path: Path) -> None:
         fw.unpack(image, tmp_path / "o1", backend="magic")
 
 
+# ---------------------------------------------------------------- rootfs detection
+
+
+def _touch(path: Path, data: bytes = b"") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+def test_rootfs_minimal_initramfs_without_top_level_bin(tmp_path: Path) -> None:
+    """#34: init, etc/, usr/sbin/<daemon>, lib64/ and no top-level bin/ or sbin/."""
+    root = tmp_path / "out" / "00000000.cpio-root"
+    _touch(root / "init", b"#!/bin/sh\n")
+    (root / "etc").mkdir()
+    _touch(root / "usr" / "sbin" / "gatewayd", b"\x7fELF")
+    (root / "lib64").mkdir()
+    (root / "home").mkdir()
+    assert fw.classify_tree(tmp_path / "out")["rootfs"] == [root]
+
+
+def test_rootfs_usr_merged_with_absolute_symlinks(tmp_path: Path) -> None:
+    """#34: bin -> /usr/bin must count without being resolved on the host."""
+    root = tmp_path / "out" / "squashfs-root"
+    _touch(root / "etc" / "passwd", b"root:x:0:0::/root:/bin/sh\n")
+    _touch(root / "usr" / "bin" / "busybox", b"\x7fELF")
+    (root / "bin").symlink_to("/nonexistent-on-this-host/usr/bin")
+    (root / "sbin").symlink_to("/nonexistent-on-this-host/usr/sbin")
+    assert fw.classify_tree(tmp_path / "out")["rootfs"] == [root]
+
+
+def test_rootfs_not_claimed_for_usr_or_config_dirs(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    _touch(out / "pkg" / "usr" / "bin" / "tool", b"\x7fELF")  # usr/ alone: bin + lib
+    (out / "pkg" / "usr" / "lib").mkdir()
+    _touch(out / "conf" / "etc" / "hosts", b"127.0.0.1 localhost\n")  # etc/ alone
+    assert fw.classify_tree(out)["rootfs"] == []
+
+
 # ---------------------------------------------------------------- external backends (fakes)
 
 FAKE_UNBLOB = r"""
@@ -292,7 +329,9 @@ if mode in ("ok", "unknown"):
     open(os.path.join(root, "squashfs-root", "etc", "passwd"), "w").write("root::0:0\n")
 else:
     os.makedirs(root, exist_ok=True)
-    reports = [{"handler_name": "squashfs_v4_le", "__typename__": "ChunkReport",
+    # Everything but the SquashFS came out, as with unblob on macOS without sasquatch.
+    open(os.path.join(root, "kernel.bin"), "wb").write(b"\x27\x05\x19\x56" + b"\x00" * 60)
+    reports =[{"handler_name": "squashfs_v4_le", "__typename__": "ChunkReport",
                 "extraction_reports": [{"severity": "ERROR", "dependencies": ["sasquatch"],
                                          "__typename__": "ExtractorDependencyNotFoundReport"}]}]
 os.makedirs(os.path.dirname(report), exist_ok=True)
@@ -309,6 +348,8 @@ if log:
 if args[:2] == ["image", "inspect"]:
     sys.exit(1 if os.environ.get("FAKE_DOCKER_NOIMAGE") else 0)
 if args[0] == "run":
+    if os.environ.get("FAKE_DOCKER_FAIL"):
+        sys.exit(1)  # no output at all, like a container that dies early
     import csv
     mounts = [next(csv.reader([args[i + 1]])) for i, a in enumerate(args) if a == "--mount"]
     mounts = [dict(f.partition("=")[::2] for f in m) for m in mounts]
@@ -448,6 +489,36 @@ def test_docker_first_via_env_and_explicit(
         fw.unpack(_image(tmp_path), tmp_path / "o3", backend="docker")
 
 
+def test_partial_unblob_result_kept_when_docker_fails(
+    fakebin: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#24: a usable native result is not thrown away, and the Docker error says something."""
+    install_script(fakebin, "unblob", FAKE_UNBLOB)
+    install_script(fakebin, "docker", FAKE_DOCKER)
+    monkeypatch.setenv("FAKE_UNBLOB_MODE", "sasquatch")
+    monkeypatch.setenv("FAKE_DOCKER_FAIL", "1")
+    res = fw.unpack(_image(tmp_path), tmp_path / "out")
+    assert res.backend == "unblob"
+    assert any(p.name == "kernel.bin" for p in res.files)
+    assert any(w.startswith("unblob: squashfs_v4_le") for w in res.warnings)
+    docker_warning = next(w for w in res.warnings if "unblob (docker) failed" in w)
+    assert docker_warning.rstrip()[-1] != ":"  # not an empty error
+    assert "native unblob result kept" in docker_warning
+
+
+def test_auto_moves_on_when_a_backend_fails(
+    fakebin: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#24: in auto mode a failing backend is reported and the next one is tried."""
+    install_script(fakebin, "unblob", "import sys; print('boom', file=sys.stderr); sys.exit(5)")
+    res = fw.unpack(_image(tmp_path), tmp_path / "out")
+    assert res.backend == "python"
+    assert res.rootfs
+    assert any("unblob failed (5): boom" in w for w in res.warnings)
+    with pytest.raises(HwnError, match="unblob failed"):
+        fw.unpack(_image(tmp_path), tmp_path / "out2", backend="unblob")
+
+
 def test_explicit_missing_backends(fakebin: Path, tmp_path: Path) -> None:
     with pytest.raises(ToolNotFoundError, match="unblob"):
         fw.unpack(_image(tmp_path), tmp_path / "a", backend="unblob")
@@ -477,7 +548,10 @@ def test_binwalk_versions(
         assert "-C" in call
     monkeypatch.setenv("FAKE_BINWALK_FAIL", "1")
     with pytest.raises(HwnError, match="binwalk failed"):
-        fw.unpack(_image(tmp_path), tmp_path / "out2")
+        fw.unpack(_image(tmp_path), tmp_path / "out2", backend="binwalk")
+    res = fw.unpack(_image(tmp_path), tmp_path / "out3")  # auto: on to the built-in extractor
+    assert res.backend == "python"
+    assert any("binwalk failed (3)" in w for w in res.warnings)
 
 
 def test_unblob_problems_parser() -> None:
@@ -512,7 +586,7 @@ def test_unblob_problems_parser() -> None:
 def test_unblob_failure(fakebin: Path, tmp_path: Path) -> None:
     install_script(fakebin, "unblob", "import sys; sys.exit(5)")
     with pytest.raises(HwnError, match="unblob failed"):
-        fw.unpack(_image(tmp_path), tmp_path / "out")
+        fw.unpack(_image(tmp_path), tmp_path / "out", backend="unblob")
 
 
 # ---------------------------------------------------------------- analyze
@@ -557,7 +631,7 @@ def test_analyze_without_tools_still_unpacks(
         "cargo install --git https://github.com/reflex-hs/hwntools bootlint" in w
         for w in res.warnings
     )
-    assert "Findings: none" in res.report()
+    assert "Findings: not scanned" in res.report()
 
 
 def test_analyze_tool_errors_become_warnings(
@@ -568,6 +642,81 @@ def test_analyze_tool_errors_become_warnings(
     res = fw.analyze(_image(tmp_path), tmp_path / "out", backend="python")
     assert any(w.startswith("fwsift on") for w in res.warnings)
     assert any("could not analyse" in w for w in res.warnings)
+
+
+def test_analyze_without_fwsift_is_not_a_clean_result(
+    fakebin: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#20: a missing fwsift must not read as "Findings: none"."""
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path / "nocargo"))
+    use_recording(monkeypatch, fakebin, "bootlint", "bootlint_clean")
+    res = fw.analyze(_image(tmp_path), tmp_path / "out", backend="python")
+    assert res.unpack.rootfs
+    assert res.scanned is False
+    assert any("fwsift" in r for r in res.not_scanned)
+    text = res.report()
+    assert "Findings: none" not in text
+    assert "not scanned" in text
+    d = res.to_dict()
+    assert d["scanned"] is False
+    assert d["not_scanned"]
+
+
+def test_analyze_without_rootfs_is_not_a_clean_result(
+    fakebin: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#35: 0 rootfs means nothing was scanned by fwsift, which the report must say."""
+    use_recording(monkeypatch, fakebin, "fwsift", "fwsift_clean")
+    use_recording(monkeypatch, fakebin, "bootlint", "bootlint_clean")
+    image = tmp_path / "in" / "esp.bin"
+    image.parent.mkdir()
+    image.write_bytes(b"\xe9\x03\x02\x20" + os.urandom(4096))
+    res = fw.analyze(image, tmp_path / "out", backend="python")
+    assert res.unpack.rootfs == []
+    assert res.scanned is False
+    assert any("no root filesystem" in r for r in res.not_scanned)
+    assert "Findings: none" not in res.report()
+    assert not any(c[0] == "FWSIFT" for c in _log(tmp_path))
+
+
+def test_analyze_clean_scan_still_says_none(
+    fakebin: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use_recording(monkeypatch, fakebin, "fwsift", "fwsift_clean")
+    use_recording(monkeypatch, fakebin, "bootlint", "bootlint_clean")
+    res = fw.analyze(_image(tmp_path), tmp_path / "out", backend="python")
+    assert res.scanned is True
+    assert res.not_scanned == []
+    assert "Findings: none" in res.report()
+    assert res.to_dict()["scanned"] is True
+
+
+def test_analyze_extracted_directory(
+    fakebin: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#35: an extracted tree is scanned as it is, without unpacking or writing into it."""
+    use_recording(monkeypatch, fakebin, "fwsift", "fwsift_findings")
+    use_recording(monkeypatch, fakebin, "bootlint", "bootlint_clean")
+    root = tmp_path / "squashfs-root"
+    _touch(root / "etc" / "passwd", b"root::0:0::/root:/bin/sh\n")
+    _touch(root / "bin" / "busybox", b"\x7fELF")
+    before = sorted(p.relative_to(root) for p in root.rglob("*"))
+    res = fw.analyze(root)
+    assert res.unpack.backend == "directory"
+    assert res.unpack.rootfs == [root.resolve()]
+    assert res.scanned is True
+    assert res.findings
+    assert not any(f.path and f.path.startswith(("/", "./")) for f in res.findings)
+    assert sorted(p.relative_to(root) for p in root.rglob("*")) == before
+
+    with pytest.raises(HwnError, match="is a directory, not a firmware image"):
+        fw.unpack(root, tmp_path / "out")
+
+    plain = tmp_path / "loose"  # not recognisable as a root: scanned as one anyway
+    _touch(plain / "usr" / "sbin" / "daemon", b"\x7fELF")
+    res = fw.analyze(plain)
+    assert res.unpack.rootfs == [plain.resolve()]
+    assert any("as a root filesystem" in n for n in res.notes)
 
 
 def test_firmware_scan_convenience(

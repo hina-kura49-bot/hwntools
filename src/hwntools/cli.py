@@ -319,6 +319,8 @@ def cmd_fw_analyze(args: argparse.Namespace) -> int:
         floor = severity_rank(args.fail_on)
         if any(severity_rank(f.severity) >= floor for f in res.findings):
             return 1
+        if not res.scanned:  # "no findings" here would only mean "not looked at"
+            return 3
     return 0
 
 
@@ -445,7 +447,7 @@ def build_parser() -> argparse.ArgumentParser:
     fu.add_argument("--force", "-f", action="store_true", help=_FORCE_HELP)
     fu.set_defaults(func=cmd_fw_unpack)
     fa = fwsub.add_parser("analyze", help="unpack, then run fwsift and bootlint")
-    fa.add_argument("image")
+    fa.add_argument("image", help="firmware image, or an already extracted directory")
     fa.add_argument("--outdir", "-o", default=None, help="default: <image>.extracted")
     fa.add_argument("--backend", choices=backends, default="auto")
     fa.add_argument("--osv", action="store_true", help="query OSV for known CVEs (network)")
@@ -455,7 +457,8 @@ def build_parser() -> argparse.ArgumentParser:
     fa.add_argument(
         "--fail-on",
         choices=["info", "low", "medium", "high", "critical"],
-        help="exit 1 if a finding at or above this severity exists",
+        help="exit 1 if a finding at or above this severity exists, "
+        "3 if part of the image could not be scanned (missing tool, no rootfs found)",
     )
     fa.set_defaults(func=cmd_fw_analyze)
 

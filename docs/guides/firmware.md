@@ -92,7 +92,8 @@ With `backend="auto"` (the default) hwntools tries, in order:
 
 1. **native `unblob`**, if it is on `PATH`. If it reports missing extractors or failed chunks
    for filesystem formats (for example SquashFS without `sasquatch` on macOS) and the Docker
-   image is available, the Docker image is tried next.
+   image is available, unblob is run again in Docker. The native result is kept and used if
+   the Docker run fails.
 2. **`unblob` in Docker** (`ghcr.io/onekey-sec/unblob:latest`, which hwntools never pulls on its
    own; run `docker pull ghcr.io/onekey-sec/unblob:latest` once). The container runs with
    `--network none`, a private directory holding just the image mounted read-only, and only
@@ -105,7 +106,8 @@ With `backend="auto"` (the default) hwntools tries, in order:
 
 Pick one explicitly with `backend="unblob"`, `"docker"`, `"binwalk"` or `"python"` (an explicit
 backend that is missing raises `ToolNotFoundError`), or set `HWNTOOLS_UNBLOB_DOCKER=1` to try
-Docker first. After an external extractor, hwntools post-scans the files it left unidentified
+Docker first. With `backend="auto"` a backend that fails is reported as a warning and the next
+one is tried; an explicit backend raises the error. After an external extractor, hwntools post-scans the files it left unidentified
 for U-Boot environments, uImage kernels, DTBs and embedded kernel configs.
 
 ### Safe by default
@@ -150,13 +152,24 @@ Severities are `info < low < medium < high < critical`.
 Both tools are separate programs that `pip install hwntools` installs as prebuilt binaries on
 Linux, macOS and Windows x86_64 (see
 [Installation](../getting-started/installation.md#the-reflex-rust-tools)). When one is missing,
-`analyze()` still returns the unpack result and adds a warning, for example on a platform
-without prebuilt binaries:
+`analyze()` still returns the unpack result, says what was not scanned instead of "none", and
+adds a warning, for example on a platform without prebuilt binaries:
 
 ```text
-Findings: none
+Findings: not scanned (fwsift is not installed (1 rootfs skipped))
 warning: fwsift is not installed. hwntools installs it automatically only where prebuilt binaries exist (Linux x86_64/aarch64, macOS, Windows x86_64). Build it here with `pip install fwsift` or `pip install "hwntools[tools]"` (both need Rust), or with `cargo install --git https://github.com/reflex-hs/hwntools fwsift` (needs Rust: https://rustup.rs), or set HWNTOOLS_FWSIFT to its path.
 ```
+
+The same happens when no root filesystem was found in the image (`Findings: not scanned (no
+root filesystem found, ...)`), with a hint about what to try next. Only when
+`report.scanned` is true (`"scanned": true` in the JSON) does "no findings" mean a clean
+result; `report.not_scanned` lists what was skipped.
+
+A root filesystem is recognised by what it contains (`etc/passwd`, `bin`/`sbin` or their
+`usr/` versions, `lib*`, an `init` file), so minimal initramfs roots and usr-merged roots
+count. A directory that is already extracted can be passed instead of an image:
+`firmware.analyze("squashfs-root")` (or `hwn fw analyze ./squashfs-root`) scans it in place
+without writing into it.
 
 `osv=True` (`--osv` on the command line) lets fwsift query [OSV](https://osv.dev/) for known
 vulnerabilities in the components it found. This is the only option that uses the network.
@@ -167,6 +180,9 @@ vulnerabilities in the components it found. This is the only option that uses th
 $ hwn fw analyze firmware.bin --json > triage.json
 $ hwn fw analyze firmware.bin --fail-on high         # exit 1 if any high or critical finding
 ```
+
+With `--fail-on`, the exit status is 3 when no finding reached the threshold but part of the
+image was not scanned, so an image that was never looked at does not pass as clean.
 
 ## The tools on their own
 
