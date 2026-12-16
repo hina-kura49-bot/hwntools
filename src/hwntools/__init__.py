@@ -21,6 +21,7 @@ from . import firmware, linux_shell, openocd, sim, spiflash, uart, uboot, util
 from .__about__ import __version__
 from .context import context
 from .exceptions import (
+    BufferLimitError,
     HwnError,
     HwnTimeoutError,
     ParseError,
@@ -39,6 +40,7 @@ from .util import *
 from .util import __all__ as _util_all
 
 __all__ = [
+    "BufferLimitError",
     "Flashrom",
     "HwnError",
     "HwnTimeoutError",

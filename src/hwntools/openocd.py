@@ -44,6 +44,10 @@ class OpenOCD:
     detected by wrapping commands in ``catch`` so they are reported as :class:`OpenOCDError`.
     """
 
+    #: Largest reply accepted, in bytes. A server that never sends the terminator would
+    #: otherwise grow the buffer without end.
+    max_reply: int = 64 * 1024 * 1024
+
     def __init__(self, host: str = "127.0.0.1", port: int = 6666, timeout: float = 10.0) -> None:
         self.host = host
         self.port = port
@@ -60,7 +64,15 @@ class OpenOCD:
             self.sock.sendall(command.encode() + _TERM)
         except OSError as exc:
             raise EOFError(f"OpenOCD connection lost: {exc}") from exc
-        while _TERM not in self._buf:
+        searched = 0  # the terminator is one byte: only new data needs a look
+        while (idx := self._buf.find(_TERM, searched)) == -1:
+            searched = len(self._buf)
+            if searched > self.max_reply:
+                self._buf.clear()
+                raise OpenOCDError(
+                    f"reply to {command!r} is larger than {self.max_reply} bytes "
+                    "(set max_reply to allow more)"
+                )
             try:
                 data = self.sock.recv(65536)
             except TimeoutError as exc:
@@ -70,7 +82,6 @@ class OpenOCD:
             if not data:
                 raise EOFError("OpenOCD closed the connection")
             self._buf += data
-        idx = self._buf.index(_TERM)
         reply = bytes(self._buf[:idx])
         del self._buf[: idx + 1]
         return reply.decode("latin-1")

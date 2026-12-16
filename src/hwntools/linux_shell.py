@@ -247,15 +247,25 @@ class LinuxShell:
         chunk: int = 16384,
         verify: bool = True,
         timeout: float | None = None,
+        max_size: int | None = 1024**3,
     ) -> bytes:
         """Read a remote file over the console.
 
         ``auto`` picks ``base64``, then ``hexdump``, then ``od``. Large files are read in
         *chunk*-byte pieces with ``dd`` so that a glitch only costs one chunk. With *verify*,
         the result is compared with ``md5sum`` when the device has it.
+
+        The size comes from the device, and so does every byte after it: a file reported
+        as larger than *max_size* (1 GiB by default, ``None`` for no limit) is refused, and
+        a chunk that is longer than what was asked for stops the read.
         """
         meth = self._pick_read_method(method)
         size = self.file_size(path)
+        if max_size is not None and size > max_size:
+            raise HwnError(
+                f"{path} is reported as {size} bytes, more than max_size={max_size}; "
+                "pass a larger max_size (or None) to read it anyway"
+            )
         q = shlex.quote(path)
         use_dd = size > chunk and self.has("dd")
         step = chunk if use_dd else max(size, 1)
@@ -271,6 +281,11 @@ class LinuxShell:
                 data = self._read_chunk(src, meth, timeout)
                 if not data:
                     break
+                if len(data) > step:
+                    raise ParseError(
+                        f"the device sent {len(data)} bytes for {path}, "
+                        f"more than the {step} bytes asked for"
+                    )
                 out += data
                 p.status(f"{len(out)}/{size}")
             p.success(f"{len(out)} bytes")
