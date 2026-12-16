@@ -357,3 +357,35 @@ def test_analysis_report_escapes_tool_output(tmp_path: Path) -> None:
     assert ESC not in report
     assert "\x07" not in report
     assert r"title\x1b[0m" in report
+
+
+# ---------------------------------------------------------------- docker backend
+
+
+@posix_only
+def test_docker_sees_only_the_image_and_odd_paths_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    from .test_firmware import FAKE_DOCKER
+
+    bindir = tmp_path / "fakebin"
+    install_script(bindir, "docker", FAKE_DOCKER)
+    monkeypatch.setenv("PATH", str(bindir))
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "argv.log"))
+    indir = tmp_path / "downloads"
+    indir.mkdir()
+    (indir / "id_rsa").write_text("secret")
+    image = indir / "fw.bin"
+    image.write_bytes(b"\xa5" * 64)
+    out = tmp_path / 'odd:dir,with "quotes"'
+    res = fw.unpack(image, out, backend="docker")
+    assert res.backend == "unblob-docker"
+    assert (out / "fw.bin_extract" / "squashfs-root" / "etc").is_dir()  # the right host dir
+    calls = [json.loads(line) for line in (tmp_path / "argv.log").read_text().splitlines()]
+    assert ["docker-input", ["fw.bin"]] in calls  # no sibling files in the container
+    run = next(c for c in calls if c[:2] == ["docker", "run"])
+    assert not any(str(indir) in arg for arg in run)
+    assert run[run.index("--user") + 1] == f"{os.getuid()}:{os.getgid()}"
+    assert image.read_bytes() == b"\xa5" * 64

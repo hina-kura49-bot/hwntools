@@ -309,8 +309,13 @@ if log:
 if args[:2] == ["image", "inspect"]:
     sys.exit(1 if os.environ.get("FAKE_DOCKER_NOIMAGE") else 0)
 if args[0] == "run":
-    mounts = [args[i + 1] for i, a in enumerate(args) if a == "-v"]
-    host_out = [m.rsplit(":", 1)[0] for m in mounts if m.endswith(":/data/output")][0]
+    import csv
+    mounts = [next(csv.reader([args[i + 1]])) for i, a in enumerate(args) if a == "--mount"]
+    mounts = [dict(f.partition("=")[::2] for f in m) for m in mounts]
+    host_out = [m["source"] for m in mounts if m["target"] == "/data/output"][0]
+    host_in = [m["source"] for m in mounts if m["target"] == "/data/input"][0]
+    if log:
+        open(log, "a").write(json.dumps(["docker-input", sorted(os.listdir(host_in))]) + "\n")
     i = args.index("-e")
     rep = args[args.index("--report") + 1].replace("/data/output", host_out)
     for d in ("etc", "sbin"):
@@ -405,10 +410,13 @@ def test_unblob_falls_back_to_docker(fakebin: Path, tmp_path: Path) -> None:
     run = next(a for a in _log(tmp_path) if a[:2] == ["docker", "run"])
     assert "--rm" in run
     assert run[run.index("--network") + 1] == "none"
-    mounts = [run[i + 1] for i, a in enumerate(run) if a == "-v"]
-    assert mounts[0] == f"{(tmp_path / 'in').resolve()}:/data/input:ro"
-    assert mounts[1] == f"{(tmp_path / 'out').resolve()}:/data/output"
+    assert "-v" not in run
+    mounts = [run[i + 1] for i, a in enumerate(run) if a == "--mount"]
     assert len(mounts) == 2
+    assert mounts[0].startswith("type=bind,source=")
+    assert mounts[0].endswith(",target=/data/input,readonly")
+    assert str((tmp_path / "in").resolve()) not in mounts[0]  # not the image's directory
+    assert mounts[1] == f"type=bind,source={(tmp_path / 'out').resolve()},target=/data/output"
     assert run[-1] == "/data/input/fw.bin"
     assert res.rootfs  # docker output classified
 

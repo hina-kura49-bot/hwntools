@@ -297,8 +297,10 @@ with PtyBridge(FakeUBoot(memory=open("flash.bin", "rb").read())) as bridge:
    for filesystem formats (for example SquashFS without `sasquatch` on macOS), the Docker
    image is tried next.
 2. **`unblob` in Docker** (`ghcr.io/onekey-sec/unblob:latest`, never pulled automatically):
-   `docker run --rm --network none -v <input dir>:/data/input:ro -v <outdir>:/data/output ...`.
-   Only the input's directory (read-only) and the output directory are mounted.
+   `docker run --rm --network none --mount type=bind,source=<private copy>,target=/data/input,readonly
+   --mount type=bind,source=<outdir>,target=/data/output ...`.
+   Only a private directory holding the image (read-only) and the output directory are mounted;
+   other files next to the image stay invisible to the container.
 3. **`binwalk`** (v2 and v3 flag sets are detected).
 4. **built-in pure-Python extractor**: uImage (header and data CRC check), gzip/xz/lzma/bzip2,
    FIT/DTB carving, kernel `IKCFG` configs, CRC-verified U-Boot environments, tar and cpio,

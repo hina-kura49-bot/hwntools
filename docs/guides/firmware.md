@@ -95,8 +95,8 @@ With `backend="auto"` (the default) hwntools tries, in order:
    image is available, the Docker image is tried next.
 2. **`unblob` in Docker** (`ghcr.io/onekey-sec/unblob:latest`, which hwntools never pulls on its
    own; run `docker pull ghcr.io/onekey-sec/unblob:latest` once). The container runs with
-   `--network none`, the input's directory mounted read-only and only the output directory
-   writable.
+   `--network none`, a private directory holding just the image mounted read-only, and only
+   the output directory writable.
 3. **`binwalk`** (the v2 and v3 command lines are both detected).
 4. **the built-in pure-Python extractor**: uImage (with header and data CRC checks),
    gzip/xz/lzma/bzip2, FIT/DTB carving, kernel `IKCFG` configs, CRC-verified U-Boot
