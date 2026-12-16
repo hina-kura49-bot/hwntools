@@ -6,6 +6,42 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+Fixes from an audit that treated firmware images, extracted trees, capture files, MCP configs and
+connected devices as hostile input.
+
+- Firmware extraction: the post-scan after unblob/binwalk no longer follows a symlink named
+  `<chunk>.hwn` out of the output directory, `uimage-name.txt` goes through the path guard, and a
+  name collision in one chunk is a warning instead of a failed unpack.
+- Built-in extractor: limits on total inflated bytes (4 GiB), wall-clock time (10 min), failed
+  decompression attempts, U-Boot env candidates and signature matches, shared by the whole unpack
+  including the post-scan. `find_signatures()` returns at most 250,000 matches and sets
+  `.truncated`.
+- External tools get paths after `--` and option values as `--opt=value`, so a file named
+  `--output=/x` can no longer be taken as an option. Tool lookup checks pip `--user` and
+  `~/.cargo/bin` before `PATH` and never finds a bare command through the working directory.
+- Docker backend mounts only the image (from a private temp dir), not its whole directory.
+- Devices: `Tube.max_buffer` (256 MiB), `OpenOCD.max_reply` (64 MiB) and
+  `LinuxShell.read_file(max_size=1 GiB)` bound what a device can make the host buffer;
+  `recvregex()` no longer rescans the whole buffer on every read.
+- Control characters from images, devices and scanned files are shown as `\xNN` in hwntools'
+  terminal and log output and in the text reports of all four Rust tools.
+- Credentials are redacted from evidence in every output format of fwsift, bootlint and
+  mcpwarden (URL userinfo and query values, `-u user:pass`, `--password`, `*psk/token/key=`
+  values, known token formats); short secrets show only their length.
+- fwsift: default-password trials are limited to bounded-cost hash schemes and per-file/per-run
+  budgets; findings are capped (100 per rule and file, 50,000 per scan); SARIF URIs are
+  percent-encoded; the absolute scan path is only reported with `--absolute-paths`.
+- bootlint: U-Boot variable expansion is bounded, directory scans no longer open FIFOs or device
+  nodes, and the device tree, FIT and env parsers no longer take quadratic time.
+- mcpwarden: a source file containing `exec(')` no longer aborts the scan; symlinked configs
+  inside a scanned directory are skipped with a warning; `command` is split without touching the
+  filesystem; inputs have size limits and no quadratic paths.
+- baudhound: `.sr` archives are read with limits on decompressed size and edge count; captures
+  are limited to 256 channels with names of at most 64 characters.
+- Release builds of the Rust tools enable integer overflow checks. Release workflows refuse tags
+  that are not on `main` and pin maturin, the Rust toolchain, `build` and `twine`.
+
 ### Changed
 - `pip install hwntools` now installs fwsift, bootlint, baudhound and mcpwarden as well (they
   were only in the `tools` extra). They come as prebuilt binaries from PyPI and are limited to
