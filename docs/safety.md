@@ -66,3 +66,13 @@ outside its output directory and bounds every decompression, and the Docker back
 without network access and sees only the image (read-only) and the output directory. See
 [Safe by default](guides/firmware.md#safe-by-default). External extractors you install
 (`binwalk`, native `unblob`) run with your user's permissions.
+
+## So is the device on the other end
+
+A device under test can send anything. Text that hwntools prints from an image or a device
+(file names, link targets, image names, environment values, log messages) has its control
+characters shown as `\xNN`, so an escape sequence cannot retitle or clear your terminal;
+`hwn console` is the exception, as a terminal has to be. Receive buffers are bounded
+(`Tube.max_buffer`, 256 MiB; `OpenOCD.max_reply`, 64 MiB), and `LinuxShell.read_file()`
+refuses a file the device reports as larger than `max_size` (1 GiB). Paths are handed to
+external tools after `--`, so a file called `--output=x` stays a file.
