@@ -178,7 +178,7 @@ fn fdt(d: &[u8], o: usize) -> Option<Signature> {
     let total = be32(d, o + 4)? as usize;
     let version = be32(d, o + 20)?;
     let last_comp = be32(d, o + 24)?;
-    if total < 40 || o + total > d.len() || !(1..=17).contains(&version) || last_comp > version {
+    if total < 40 || total > d.len() - o || !(1..=17).contains(&version) || last_comp > version {
         return None;
     }
     let blob = &d[o..o + total];
@@ -317,7 +317,7 @@ pub fn scan(d: &[u8]) -> Vec<Signature> {
             offset: start as u64,
             kind: "ubi",
             description: desc,
-            size: Some((last - start + peb) as u64),
+            size: Some((last - start).saturating_add(peb) as u64),
         });
     }
 
@@ -347,7 +347,7 @@ pub fn scan(d: &[u8]) -> Vec<Signature> {
     let regions: Vec<(u64, u64)> = sigs
         .iter()
         .filter(|s| matches!(s.kind, "squashfs" | "cramfs" | "ubi" | "jffs2"))
-        .filter_map(|s| s.size.map(|sz| (s.offset, s.offset + sz)))
+        .filter_map(|s| s.size.map(|sz| (s.offset, s.offset.saturating_add(sz))))
         .collect();
     sigs.retain(|s| {
         !matches!(s.kind, "gzip" | "xz" | "lzma")
@@ -492,5 +492,25 @@ mod tests {
     #[test]
     fn random_zeros_have_no_signatures() {
         assert!(scan(&vec![0u8; 100_000]).is_empty());
+    }
+
+    #[test]
+    fn image_scan_survives_absurd_sizes() {
+        // SquashFS v4 superblock claiming u64::MAX bytes, at a non-zero offset, followed by a
+        // gzip header so that the region filter has something to compare against.
+        let mut img = vec![0u8; 4096];
+        let mut sb = vec![0u8; 96];
+        sb[..4].copy_from_slice(b"hsqs");
+        sb[12..16].copy_from_slice(&131_072u32.to_le_bytes());
+        sb[20..22].copy_from_slice(&1u16.to_le_bytes());
+        sb[28..30].copy_from_slice(&4u16.to_le_bytes());
+        sb[40..48].copy_from_slice(&u64::MAX.to_le_bytes());
+        img.extend_from_slice(&sb);
+        img.extend_from_slice(&[0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 3]);
+        img.extend_from_slice(&[0u8; 64]);
+        let sigs = scan(&img);
+        assert!(sigs.iter().any(|s| s.kind == "squashfs"));
+        // The gzip header lies inside the (saturated) SquashFS region and is dropped.
+        assert!(!sigs.iter().any(|s| s.kind == "gzip"), "{sigs:?}");
     }
 }
