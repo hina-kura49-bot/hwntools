@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- `.sr` sessions are read as a stream with a cap on the decompressed logic data (4 GiB) and
+  on the metadata entry (1 MiB); a small archive could unpack to gigabytes held in memory.
+  All loaders stop at 50 million edges in total.
+- Captures are limited to 256 channels, and channel names to 64 characters. A CSV header
+  with a very long name made the report panic or pad every row to that length, and a very
+  wide header made loading quadratic.
+- The text report and error messages escape control characters (`\x1b`, ...) in channel
+  names, paths and quoted file contents, so a capture cannot paint on the terminal.
+- Absurd CSV timestamps and pulse widths no longer overflow.
+- At most 200 "interesting" lines are listed per channel.
+
 ### Added
 
 - Prebuilt binaries on PyPI: `pip install baudhound` (or `pipx install baudhound`)
